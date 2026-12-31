@@ -33,8 +33,13 @@ Configure every application client with these rules:
   mode. `zixy` reports `cluster_enabled:0` on `CLUSTER INFO` and rejects
   `CLUSTER SLOTS`, `CLUSTER SHARDS`, and `CLUSTER NODES` with
   `ERR This instance has cluster support disabled`.
-- Disable client TLS and connect over plaintext TCP port `6379`. Restrict
-  network access as needed; see
+- Match client TLS to `spec.frontend.tls`. When frontend TLS is disabled,
+  connect over plaintext TCP port `6379`. When `spec.frontend.tls.enabled: true`,
+  connect over TLS on `spec.frontend.tls.port` (default `6380`, with plaintext
+  port `6379` kept open unless `plaintextEnabled: false`), verify the gateway
+  certificate against its CA, and supply a client certificate when
+  `clientAuth: Required`. See
+  [Configure TLS encryption and mTLS](../functions/25-tls-encryption.mdx) and
   [Restrict admin endpoint access with NetworkPolicy](./30-network-policy-hardening.mdx).
 - Target the client Service `<name>.<namespace>.svc:6379` (or `<name>:6379` in
   the same namespace), or the external address configured under `spec.access`.
@@ -110,14 +115,15 @@ Use the standalone `redis.NewClient` constructor (not `NewClusterClient` or
 
 ```go
 client := redis.NewClient(&redis.Options{
-    Addr:         "app-cache.default.svc:6379",
-    Username:     "web-app",          // omit for default user or mode: None
-    Password:     "<client-password>", // omit when no client password is set
-    Protocol:     3,                   // 2 for RESP2, 3 for RESP3 (HELLO 3)
+    Addr:         "app-cache.default.svc:6379", // or :6380 when frontend TLS is enabled
+    Username:     "web-app",                    // omit for default user or mode: None
+    Password:     "<client-password>",          // omit when no client password is set
+    // TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: caPool}, // enable for port 6380
+    Protocol:     3,                            // 2 for RESP2, 3 for RESP3 (HELLO 3)
     DialTimeout:  3 * time.Second,
     ReadTimeout:  3 * time.Second,
     WriteTimeout: 3 * time.Second,
-    MaxRetries:   2,                   // restrict auto-retries to idempotent ops
+    MaxRetries:   2,                            // restrict auto-retries to idempotent ops
 })
 ```
 
@@ -131,7 +137,8 @@ import redis
 
 client = redis.Redis(
     host="app-cache.default.svc",
-    port=6379,
+    port=6379,                    # or 6380 when frontend TLS is enabled
+    # ssl=True, ssl_ca_certs="/etc/tls/ca.crt", # enable for port 6380 (add ssl_certfile/ssl_keyfile for mTLS)
     username="web-app",           # omit for default user or mode: None
     password="<client-password>", # omit when no client password is set
     protocol=3,                   # 2 for RESP2, 3 for RESP3 (HELLO 3)

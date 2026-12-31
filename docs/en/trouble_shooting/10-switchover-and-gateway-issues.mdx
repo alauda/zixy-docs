@@ -62,7 +62,7 @@ kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover}{"\n"}'
 
 ## Prometheus alert runbook index \{#prometheus-alert-runbook-index}
 
-All 16 alerts in `PrometheusRule/zixy-switchover` map to procedures below. See
+All 20 alerts in `PrometheusRule/zixy-switchover` map to procedures below. See
 [Monitor and alert on gateways](../functions/75-monitoring-and-alerts.mdx) for
 PromQL expressions and dashboards.
 
@@ -84,6 +84,10 @@ PromQL expressions and dashboards.
 | `ZixyGatewayUnknownWriterConnections` | `zixy-gateway.switchover` | `critical` | Follow [`UnknownWriter=True`](#unknownwritertrue). |
 | `ZixyOrchestrationSyncStale` | `zixy-gateway.switchover` | `warning` | Check `status.switchover.phase` first: expected during `Unconfirmed` or `Unacknowledged`, where you should follow [`SwitchStuck=True`](#switchstucktrue). Otherwise check `zixy-operator` logs in [First-response triage commands](#first-response-triage-commands), NetworkPolicies on `spec.observability.port`, and `orchestrator_message_age_ms` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). |
 | `ZixyPostCommitIdentityChanged` | `zixy-gateway.switchover` | `warning` | See `postCommitCheck: Mismatch` in [Operation failures, integrity alarms, and post-commit warnings](#operation-failures-integrity-alarms-and-post-commit-warnings). |
+| `ZixyTLSCertExpiringSoon` | `zixy-gateway.tls` | `warning` | Check `zixy_tls_cert_not_after_seconds` and verify `cert-manager` `Certificate` renewal status or plan a Secret rotation; see [Configure TLS encryption and mTLS](../functions/25-tls-encryption.mdx). |
+| `ZixyTLSCertExpiringCritical` | `zixy-gateway.tls` | `critical` | Rotate the expiring frontend, backend, or Sentinel TLS Secret immediately; `zixy` hot-reloads the updated PEM files within 5 seconds once kubelet syncs the volume. |
+| `ZixyTLSHandshakeErrorsHigh` | `zixy-gateway.tls` | `warning` | Check `$labels.side` (`frontend` or `backend`), verify CA bundles, certificate expiry, `serverName` SAN match, `minVersion`, and client certificates when `clientAuth: Required`. |
+| `ZixyTLSReloadFailed` | `zixy-gateway.tls` | `warning` | The previous valid TLS context stays active. Inspect the referenced TLS Secret for corrupt PEM or mismatched `tls.crt`/`tls.key` and check gateway Pod logs and `ZixyGateway` status. |
 
 ## `SpecAccepted=False` \{#specacceptedfalse}
 

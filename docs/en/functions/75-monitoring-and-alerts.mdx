@@ -17,7 +17,7 @@ authentication and authorization enabled by default, and expose `/healthz`,
 the cluster-internal `<name>-admin` Service. The operator (`zixy-operator`)
 exposes multi-site switchover metrics (`zixy_operator_*`) over HTTPS on port
 `8443` with the same Kubernetes RBAC check. It also reconciles cluster-wide
-`ServiceMonitor` resources, the 16-alert `PrometheusRule/zixy-switchover` rule
+`ServiceMonitor` resources, the 20-alert `PrometheusRule/zixy-switchover` rule
 set, and embedded Alauda Container Platform `MonitorDashboard` resources.
 
 ## Before you begin
@@ -108,21 +108,23 @@ Kubernetes probe wiring:
     connections, and shutdown has not started.
 
 All other admin routes (`/switch`, `/switch/events`, `/sites`, `/policy`,
-`/recommendations`, `/pools`, `/clients`, `/clients/kill`, and `/refresh`)
-require a bearer token compared in constant time against `admin.token_hash`. In
-single-backend mode, `admin.token_hash` is empty and those routes remain
-unreachable. In multi-site mode, the operator generates `<name>-admin-token`
-(Secret key `token`, never mounted into Pods) and writes only its 64-character
-SHA-256 hex digest to `admin.token_hash`.
+`/recommendations`, `/pools`, `/clients`, `/clients/kill`, `/refresh`, and
+`/tls/reload`) require a bearer token compared in constant time against
+`admin.token_hash`. In single-backend mode, `admin.token_hash` is empty and
+those routes remain unreachable. In multi-site mode, the operator generates
+`<name>-admin-token` (Secret key `token`, never mounted into Pods) and writes
+only its 64-character SHA-256 hex digest to `admin.token_hash`.
 
 <Directive type="warning" title="Pair secureMetrics with NetworkPolicy">
 Although `secureMetrics: true` enforces HTTPS and Kubernetes RBAC on `/metrics`
 and keeps `<name>-admin` as `ClusterIP`, read-only probe routes remain
 unauthenticated on `spec.observability.port` (`9736`). Apply a Kubernetes
 `NetworkPolicy` selecting `app.kubernetes.io/name: zixy-gateway` and
-`app.kubernetes.io/instance: <name>`. Allow port `6379` from application
-clients, port `8443` (`metricsPort`) from Prometheus scrapers, and port `9736`
-(`port`) from kubelet probes and, for multi-site gateways, `zixy-operator`.
+`app.kubernetes.io/instance: <name>`. Allow port `6379` (and
+`spec.frontend.tls.port`, default `6380`, when frontend TLS is enabled) from
+application clients, port `8443` (`metricsPort`) from Prometheus scrapers, and
+port `9736` (`port`) from kubelet probes and, for multi-site gateways,
+`zixy-operator`.
 </Directive>
 
 ## Prometheus `ServiceMonitor` and dashboard installation
@@ -338,8 +340,8 @@ Unless `SKIP_PROMETHEUSRULE_INSTALL=true`, `zixy-operator` installs
 `PrometheusRule/zixy-switchover` (matching `config/prometheus/rules.yaml`) with
 labels `prometheus: kube-prometheus`, `role: alert-rules`,
 `app.kubernetes.io/name: zixy-gateway`, and
-`app.kubernetes.io/managed-by: zixy-operator`. It defines **16 alert rules**
-across two rule groups.
+`app.kubernetes.io/managed-by: zixy-operator`. It defines **20 alert rules**
+across three rule groups.
 
 ### Group `zixy-operator.switchover` (10 orchestrator alerts)
 
@@ -366,6 +368,15 @@ across two rule groups.
 | `ZixyGatewayUnknownWriterConnections` | `critical` | `0s` | `zixy_switch_unknown_writer_connections > 0` | Gateway Pod detected active unknown gateway-tagged writer connections on a non-owner site (`$labels.site`). |
 | `ZixyOrchestrationSyncStale` | `warning` | `1m` | `zixy_orchestration_sync_age_seconds > 30` | Gateway Pod has not received a periodic sync heartbeat from `zixy-operator` for over 30 seconds. Pods that never received an initial sync do not emit this metric; check the **Unsynced Pods** panel on `zixy-switchover-dashboard`. |
 | `ZixyPostCommitIdentityChanged` | `warning` | `0s` | `increase(zixy_switch_post_commit_identity_changed_total[5m]) > 0` | Backend primary identity or slot layout changed on `$labels.site` shortly after a committed switch. |
+
+### Group `zixy-gateway.tls` (4 TLS alerts)
+
+| Alert | Severity | `for` | PromQL expression | Trigger condition |
+| --- | --- | --- | --- | --- |
+| `ZixyTLSCertExpiringSoon` | `warning` | `10m` | `(zixy_tls_cert_not_after_seconds - time()) < 14 * 86400 and (zixy_tls_cert_not_after_seconds - time()) >= 3 * 86400` | Active frontend, backend, or Sentinel TLS certificate loaded by `zixy` expires within 14 days (and at least 3 days remain). |
+| `ZixyTLSCertExpiringCritical` | `critical` | `5m` | `(zixy_tls_cert_not_after_seconds - time()) < 3 * 86400` | Active TLS certificate loaded by `zixy` expires within 3 days or has already expired. |
+| `ZixyTLSHandshakeErrorsHigh` | `warning` | `5m` | `sum by (namespace, gateway, side) (rate(zixy_tls_handshakes_total{result="error"}[5m])) > 0.1` | Sustained TLS handshake failure rate above `0.1/s` on frontend or backend connections. |
+| `ZixyTLSReloadFailed` | `warning` | `0s` | `increase(zixy_tls_reloads_total{result="error"}[10m]) > 0` | Zero-downtime TLS certificate hot reload failed on a Pod; `zixy` kept the previous valid TLS context active. |
 
 For the response to each alert, see
 [Prometheus alert runbook index](../trouble_shooting/10-switchover-and-gateway-issues.mdx#prometheus-alert-runbook-index).
@@ -447,6 +458,17 @@ Exported on each gateway Pod's `<name>-admin:<port>/metrics` endpoint. The
 | `zixy_backend_connection_cap_used` / `zixy_backend_connection_cap_limit` | Gauge | `scope` | Backend admission usage (`global`, `largest_node`) and limits (`global`, `per_node`). |
 | `zixy_backend_handshake_failures_total` | Counter | None | Rejected backend handshakes (for example, authentication failures). |
 | `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds`, `process_max_fds` | Counter / Gauge | None | Gateway process CPU time, resident memory (RSS), and open file descriptor usage. |
+
+#### TLS handshakes, certificates, and hot reloads
+
+Emitted whenever frontend or backend TLS is enabled (`zixy_tls_cert_not_after_seconds`
+appears for each context that loads a leaf certificate):
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `zixy_tls_handshakes_total` | Counter | `side`, `result` | Completed TLS handshakes by side (`frontend`, `backend`) and outcome (`ok`, `error`). |
+| `zixy_tls_cert_not_after_seconds` | Gauge | `side`, `site` (multi-site backend/Sentinel only) | Leaf certificate `notAfter` Unix epoch timestamp in seconds (`side`: `frontend`, `backend`, `sentinel`); updated live after hot reload. |
+| `zixy_tls_reloads_total` | Counter | `side`, `result` | TLS certificate hot-reload attempts by side (`frontend`, `backend`, `sentinel`) and outcome (`ok`, `error`). |
 
 #### Multi-site health, routing, policy, and switchover
 

@@ -122,8 +122,8 @@ spec:
                     type: object
                   nodePort:
                     description: |-
-                      NodePort pins the node port when ServiceType is NodePort. Unset allocates
-                      a random port.
+                      NodePort pins the node port for the plaintext RESP port when ServiceType
+                      is NodePort. Unset allocates a random port.
                     format: int32
                     maximum: 65535
                     minimum: 0
@@ -136,6 +136,15 @@ spec:
                     - NodePort
                     - LoadBalancer
                     type: string
+                  tlsNodePort:
+                    description: |-
+                      TLSNodePort pins the node port for the TLS RESP port when ServiceType is
+                      NodePort and spec.frontend.tls.enabled is true. Unset allocates a random
+                      port.
+                    format: int32
+                    maximum: 65535
+                    minimum: 0
+                    type: integer
                 type: object
               affinity:
                 description: |-
@@ -1144,6 +1153,74 @@ spec:
                     - sentinel
                     - standalone
                     type: string
+                  tls:
+                    description: |-
+                      TLS configures TLS (and optional mTLS) between the gateway and the
+                      backend. When InstanceRef is set and this is omitted, TLS settings are
+                      inherited from the referenced instance.
+                    properties:
+                      enabled:
+                        description: |-
+                          Enabled turns TLS on or off for data nodes. When omitted under
+                          instanceRef, it is inherited from the referenced instance. For direct
+                          endpoints, omitted means disabled.
+                        type: boolean
+                      minVersion:
+                        default: "1.2"
+                        description: MinVersion is the minimum TLS protocol version.
+                          Defaults to "1.2".
+                        enum:
+                        - "1.2"
+                        - "1.3"
+                        type: string
+                      secretName:
+                        description: |-
+                          SecretName names a Secret in the gateway's namespace holding TLS material:
+                          `ca.crt` (CA bundle) and optional `tls.crt` + `tls.key` (client
+                          certificate pair for mTLS). When omitted under instanceRef with TLS
+                          enabled, the referenced instance's TLS Secret (`<name>-tls`) is used.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      sentinelEnabled:
+                        description: |-
+                          SentinelEnabled overrides whether TLS is used when connecting to Sentinel
+                          endpoints (only meaningful in sentinel mode). When omitted, Sentinel
+                          inherits Enabled (or the referenced Valkey instance's independent
+                          spec.sentinel.access.enableTLS).
+                        type: boolean
+                      sentinelSecretName:
+                        description: SentinelSecretName overrides the TLS Secret for
+                          Sentinel endpoints.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      sentinelServerName:
+                        description: |-
+                          SentinelServerName overrides the SNI and SAN verification target for
+                          Sentinel endpoints.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      serverName:
+                        description: |-
+                          ServerName overrides the SNI and SAN verification target. When omitted
+                          under instanceRef, the operator derives a Service DNS SAN of the instance
+                          so full verification succeeds even when dialing discovered Pod IPs.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      verifyMode:
+                        default: VerifyFull
+                        description: |-
+                          VerifyMode controls how backend server certificates are verified.
+                          Defaults to VerifyFull.
+                        enum:
+                        - VerifyFull
+                        - VerifyCA
+                        - InsecureSkipVerify
+                        type: string
+                    type: object
                   topologyRefreshInterval:
                     default: 30s
                     description: |-
@@ -1225,6 +1302,149 @@ spec:
                     maximum: 2147483647
                     minimum: 1
                     type: integer
+                  tls:
+                    description: TLS configures TLS (and optional mTLS) on the client-facing
+                      listener.
+                    properties:
+                      certificate:
+                        description: |-
+                          Certificate asks the operator to manage a cert-manager Certificate that
+                          populates SecretName (or `<gateway>-frontend-tls`).
+                        properties:
+                          dnsNames:
+                            description: DNSNames adds extra DNS SANs alongside the
+                              gateway Service's DNS names.
+                            items:
+                              type: string
+                            type: array
+                          duration:
+                            description: 'Duration is the requested certificate lifetime
+                              (cert-manager default: 90d).'
+                            maxLength: 32
+                            pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: must be greater than zero
+                              rule: duration(self) > duration('0s')
+                          ipAddresses:
+                            description: IPAddresses adds extra IP SANs to the issued
+                              certificate.
+                            items:
+                              type: string
+                            type: array
+                          issuerRef:
+                            description: IssuerRef selects the cert-manager Issuer
+                              or ClusterIssuer.
+                            properties:
+                              group:
+                                default: cert-manager.io
+                                description: Group of the issuer resource. Defaults
+                                  to cert-manager.io.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                              kind:
+                                default: ClusterIssuer
+                                description: Kind is either Issuer or ClusterIssuer.
+                                  Defaults to ClusterIssuer.
+                                enum:
+                                - Issuer
+                                - ClusterIssuer
+                                type: string
+                              name:
+                                description: Name of the Issuer or ClusterIssuer resource.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          renewBefore:
+                            description: RenewBefore is how long before expiry cert-manager
+                              renews the certificate.
+                            maxLength: 32
+                            pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: must be greater than zero
+                              rule: duration(self) > duration('0s')
+                        required:
+                        - issuerRef
+                        type: object
+                      clientAuth:
+                        default: None
+                        description: |-
+                          ClientAuth controls client certificate verification (mTLS). Defaults to
+                          None (one-way TLS).
+                        enum:
+                        - None
+                        - Optional
+                        - Required
+                        type: string
+                      clientCASecretName:
+                        description: |-
+                          ClientCASecretName optionally names a separate Secret holding `ca.crt` to
+                          verify client certificates when ClientAuth is Optional or Required. When
+                          omitted, `ca.crt` is read from SecretName.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      enabled:
+                        default: false
+                        description: Enabled turns on the client-facing TLS listener.
+                        type: boolean
+                      handshakeTimeout:
+                        default: 10s
+                        description: |-
+                          HandshakeTimeout bounds how long a client has to complete the TLS
+                          handshake. Defaults to 10s. Zero disables the timeout.
+                        maxLength: 32
+                        pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must not be negative
+                          rule: duration(self) >= duration('0s')
+                      minVersion:
+                        default: "1.2"
+                        description: MinVersion is the minimum TLS protocol version.
+                          Defaults to "1.2".
+                        enum:
+                        - "1.2"
+                        - "1.3"
+                        type: string
+                      plaintextEnabled:
+                        default: true
+                        description: |-
+                          PlaintextEnabled keeps the plaintext RESP listener on port 6379 active
+                          alongside the TLS listener (dual-port mode). Defaults to true. Set to
+                          false to serve TLS only.
+                        type: boolean
+                      port:
+                        default: 6380
+                        description: |-
+                          Port is the TLS listener port exposed on the pod and client Service.
+                          Defaults to 6380.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      secretName:
+                        description: |-
+                          SecretName names a TLS Secret (`tls.crt`, `tls.key`, and optional
+                          `ca.crt`) in the gateway's namespace. When omitted and Certificate is
+                          set, defaults to `<gateway>-frontend-tls`.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: frontend.tls requires either secretName or certificate
+                        when enabled
+                      rule: '!self.enabled || has(self.secretName) || has(self.certificate)'
+                    - message: frontend.tls.port must differ from 6379 when plaintextEnabled
+                        is true
+                      rule: '!self.enabled || !(has(self.plaintextEnabled) ? self.plaintextEnabled
+                        : true) || (has(self.port) ? self.port : 6380) != 6379'
                 type: object
               image:
                 description: |-
@@ -1781,6 +2001,74 @@ spec:
                           - sentinel
                           - standalone
                           type: string
+                        tls:
+                          description: |-
+                            TLS configures TLS (and optional mTLS) between the gateway and the
+                            backend. When InstanceRef is set and this is omitted, TLS settings are
+                            inherited from the referenced instance.
+                          properties:
+                            enabled:
+                              description: |-
+                                Enabled turns TLS on or off for data nodes. When omitted under
+                                instanceRef, it is inherited from the referenced instance. For direct
+                                endpoints, omitted means disabled.
+                              type: boolean
+                            minVersion:
+                              default: "1.2"
+                              description: MinVersion is the minimum TLS protocol
+                                version. Defaults to "1.2".
+                              enum:
+                              - "1.2"
+                              - "1.3"
+                              type: string
+                            secretName:
+                              description: |-
+                                SecretName names a Secret in the gateway's namespace holding TLS material:
+                                `ca.crt` (CA bundle) and optional `tls.crt` + `tls.key` (client
+                                certificate pair for mTLS). When omitted under instanceRef with TLS
+                                enabled, the referenced instance's TLS Secret (`<name>-tls`) is used.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            sentinelEnabled:
+                              description: |-
+                                SentinelEnabled overrides whether TLS is used when connecting to Sentinel
+                                endpoints (only meaningful in sentinel mode). When omitted, Sentinel
+                                inherits Enabled (or the referenced Valkey instance's independent
+                                spec.sentinel.access.enableTLS).
+                              type: boolean
+                            sentinelSecretName:
+                              description: SentinelSecretName overrides the TLS Secret
+                                for Sentinel endpoints.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            sentinelServerName:
+                              description: |-
+                                SentinelServerName overrides the SNI and SAN verification target for
+                                Sentinel endpoints.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            serverName:
+                              description: |-
+                                ServerName overrides the SNI and SAN verification target. When omitted
+                                under instanceRef, the operator derives a Service DNS SAN of the instance
+                                so full verification succeeds even when dialing discovered Pod IPs.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            verifyMode:
+                              default: VerifyFull
+                              description: |-
+                                VerifyMode controls how backend server certificates are verified.
+                                Defaults to VerifyFull.
+                              enum:
+                              - VerifyFull
+                              - VerifyCA
+                              - InsecureSkipVerify
+                              type: string
+                          type: object
                         topologyRefreshInterval:
                           default: 30s
                           description: |-
@@ -2425,6 +2713,18 @@ spec:
             - message: switchover.staticOwner must be the name of a site
               rule: '!has(self.sites) || !has(self.switchover) || !has(self.switchover.staticOwner)
                 || self.sites.exists(s, s.name == self.switchover.staticOwner)'
+            - message: frontend.tls.port must differ from observability.port
+              rule: '!has(self.frontend) || !has(self.frontend.tls) || !self.frontend.tls.enabled
+                || (has(self.frontend.tls.port) ? self.frontend.tls.port : 6380) !=
+                (has(self.observability) && has(self.observability.port) ? self.observability.port
+                : 9736)'
+            - message: frontend.tls.port must differ from observability.metricsPort
+                when secureMetrics is enabled
+              rule: '!has(self.frontend) || !has(self.frontend.tls) || !self.frontend.tls.enabled
+                || !(has(self.observability) && has(self.observability.secureMetrics)
+                ? self.observability.secureMetrics : true) || (has(self.frontend.tls.port)
+                ? self.frontend.tls.port : 6380) != (has(self.observability) && has(self.observability.metricsPort)
+                ? self.observability.metricsPort : 8443)'
           status:
             description: ZixyGatewayStatus defines the observed state of a ZixyGateway.
             properties:
@@ -2482,6 +2782,71 @@ spec:
                     - sentinel
                     - standalone
                     type: string
+                  tls:
+                    description: TLS records the resolved backend TLS configuration
+                      when TLS is enabled.
+                    properties:
+                      data:
+                        description: |-
+                          ResolvedTLS records one resolved TLS transport configuration (Secret name and
+                          settings only; certificate bytes are never copied into status).
+                        properties:
+                          enabled:
+                            type: boolean
+                          minVersion:
+                            description: TLSMinVersion is the minimum TLS protocol
+                              version negotiated on a connection.
+                            enum:
+                            - "1.2"
+                            - "1.3"
+                            type: string
+                          secretName:
+                            type: string
+                          serverName:
+                            type: string
+                          verifyMode:
+                            description: TLSVerifyMode controls how the gateway verifies
+                              a backend's TLS certificate.
+                            enum:
+                            - VerifyFull
+                            - VerifyCA
+                            - InsecureSkipVerify
+                            type: string
+                        required:
+                        - enabled
+                        type: object
+                      sentinel:
+                        description: |-
+                          ResolvedTLS records one resolved TLS transport configuration (Secret name and
+                          settings only; certificate bytes are never copied into status).
+                        properties:
+                          enabled:
+                            type: boolean
+                          minVersion:
+                            description: TLSMinVersion is the minimum TLS protocol
+                              version negotiated on a connection.
+                            enum:
+                            - "1.2"
+                            - "1.3"
+                            type: string
+                          secretName:
+                            type: string
+                          serverName:
+                            type: string
+                          verifyMode:
+                            description: TLSVerifyMode controls how the gateway verifies
+                              a backend's TLS certificate.
+                            enum:
+                            - VerifyFull
+                            - VerifyCA
+                            - InsecureSkipVerify
+                            type: string
+                        required:
+                        - enabled
+                        type: object
+                    required:
+                    - data
+                    type: object
                   version:
                     description: Version of the referenced instance.
                     type: string
@@ -2696,6 +3061,72 @@ spec:
                       - Instance
                       - Info
                       type: string
+                    tls:
+                      description: |-
+                        TLS records the resolved backend TLS configuration (Secret name and
+                        verification settings only; certificates are never copied).
+                      properties:
+                        data:
+                          description: |-
+                            ResolvedTLS records one resolved TLS transport configuration (Secret name and
+                            settings only; certificate bytes are never copied into status).
+                          properties:
+                            enabled:
+                              type: boolean
+                            minVersion:
+                              description: TLSMinVersion is the minimum TLS protocol
+                                version negotiated on a connection.
+                              enum:
+                              - "1.2"
+                              - "1.3"
+                              type: string
+                            secretName:
+                              type: string
+                            serverName:
+                              type: string
+                            verifyMode:
+                              description: TLSVerifyMode controls how the gateway
+                                verifies a backend's TLS certificate.
+                              enum:
+                              - VerifyFull
+                              - VerifyCA
+                              - InsecureSkipVerify
+                              type: string
+                          required:
+                          - enabled
+                          type: object
+                        sentinel:
+                          description: |-
+                            ResolvedTLS records one resolved TLS transport configuration (Secret name and
+                            settings only; certificate bytes are never copied into status).
+                          properties:
+                            enabled:
+                              type: boolean
+                            minVersion:
+                              description: TLSMinVersion is the minimum TLS protocol
+                                version negotiated on a connection.
+                              enum:
+                              - "1.2"
+                              - "1.3"
+                              type: string
+                            secretName:
+                              type: string
+                            serverName:
+                              type: string
+                            verifyMode:
+                              description: TLSVerifyMode controls how the gateway
+                                verifies a backend's TLS certificate.
+                              enum:
+                              - VerifyFull
+                              - VerifyCA
+                              - InsecureSkipVerify
+                              type: string
+                          required:
+                          - enabled
+                          type: object
+                      required:
+                      - data
+                      type: object
                     topologyRefreshInterval:
                       description: |-
                         TopologyRefreshInterval is part of the copy so that removing a site from

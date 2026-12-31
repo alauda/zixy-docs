@@ -87,14 +87,17 @@ to:
 
 - `Valkey` instances with `spec.arch: replica` (no Sentinel reports which node
   is primary).
-- `Redis` instances with `spec.enableTLS: true`, `spec.sentinel.sentinelReference`,
-  or `spec.sentinel.passwordSecret`.
-- `Valkey` instances with `spec.access.enableTLS: true`,
-  `spec.sentinel.access.enableTLS: true`, `spec.sentinel.sentinelReference`, or
+- `Redis` instances with `spec.sentinel.sentinelReference` or
+  `spec.sentinel.passwordSecret`.
+- `Valkey` instances with `spec.sentinel.sentinelReference` or
   `spec.sentinel.access.defaultPasswordSecret`.
 
-If your backend uses external Sentinels without authentication or TLS, define
-the gateway using `spec.backend.mode: sentinel`, `endpoints`, and `masterName`
+TLS-enabled `Redis` (`spec.enableTLS: true`) and `Valkey`
+(`spec.access.enableTLS: true` / `spec.sentinel.access.enableTLS: true`)
+instances are supported and auto-derived; see
+[Configure TLS encryption and mTLS](./25-tls-encryption.mdx). If your backend
+uses external Sentinels without Sentinel password authentication, define the
+gateway using `spec.backend.mode: sentinel`, `endpoints`, and `masterName`
 instead of `instanceRef`.
 </Directive>
 

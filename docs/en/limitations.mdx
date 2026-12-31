@@ -122,17 +122,19 @@ access to both ports with a `NetworkPolicy`.
 
 ## Transport, backend connections, and CRD discovery
 
-### TLS and Sentinel authentication
+### Sentinel authentication
 
-The client listener on port `6379` accepts plaintext connections only. Restrict
+TLS 1.2/1.3 and mutual TLS (mTLS) are supported on both client-facing and
+backend connections (including TLS-enabled Cache E1 `Redis`, Cache E2 `Valkey`,
+and Sentinel TLS); see
+[Configure TLS encryption and mTLS](./functions/25-tls-encryption.mdx). When
+frontend TLS is not enabled, port `6379` serves plaintext connections only—restrict
 network access, especially when `spec.access.serviceType` is `NodePort` or
 `LoadBalancer`.
 
-The gateway does not connect to TLS-enabled backends or authenticate to
-Sentinel nodes. Referencing a `Redis` with `spec.enableTLS: true` or
-`spec.sentinel.passwordSecret` is refused. Referencing a `Valkey` with
-`spec.access.enableTLS: true`, `spec.sentinel.access.enableTLS: true`, or
-`spec.sentinel.access.defaultPasswordSecret` is also refused.
+The gateway does not authenticate to Sentinel nodes. Referencing a `Redis` with
+`spec.sentinel.passwordSecret` or a `Valkey` with
+`spec.sentinel.access.defaultPasswordSecret` is refused.
 
 ### Backend `instanceRef` restrictions
 

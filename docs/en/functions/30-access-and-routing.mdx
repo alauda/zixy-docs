@@ -33,7 +33,10 @@ Each `ZixyGateway` creates two Services so client traffic stays separate from
 admin routes:
 
 - `<name>` exposes the Redis® Serialization Protocol (RESP) port `6379`
-  (`redis`). Its type, NodePort, and annotations come from `spec.access`.
+  (`redis`, omitted only when `spec.frontend.tls.enabled: true` and
+  `plaintextEnabled: false`) and, when frontend TLS is enabled, the TLS RESP
+  port `spec.frontend.tls.port` (default `6380`, port name `redis-tls`). Its
+  type, NodePorts, and annotations come from `spec.access`.
 - `<name>-admin` exposes `spec.observability.port` (default `9736`, port name
   `admin`, label `app.kubernetes.io/component: admin`). It always stays
   `ClusterIP` and never inherits `spec.access.annotations`, so using
@@ -43,7 +46,8 @@ admin routes:
 | Field | Allowed values | Default | Behavior |
 | --- | --- | --- | --- |
 | `spec.access.serviceType` | `ClusterIP`, `NodePort`, `LoadBalancer` | `ClusterIP` | Kubernetes Service type for `<name>`. |
-| `spec.access.nodePort` | `0`–`65535` | Unset (auto-allocated) | Pins the node port for `NodePort`. When unset or `0`, Kubernetes allocates a port and the operator preserves it across reconciles while `serviceType` stays `NodePort` or `LoadBalancer`. |
+| `spec.access.nodePort` | `0`–`65535` | Unset (auto-allocated) | Pins the node port for plaintext `redis` (`6379`) when `serviceType: NodePort`. When unset or `0`, Kubernetes allocates a port and the operator preserves it across reconciles while `serviceType` stays `NodePort` or `LoadBalancer`. |
+| `spec.access.tlsNodePort` | `0`–`65535` | Unset (auto-allocated) | Pins the node port for TLS `redis-tls` (default `6380`) when `serviceType: NodePort` and `spec.frontend.tls.enabled: true`. |
 | `spec.access.annotations` | `map[string]string` | Empty | Annotations applied to `<name>` (for example, cloud load balancer annotations). |
 
 <Directive type="info" title="Dual-stack binding and NetworkPolicy">
@@ -268,11 +272,12 @@ rolls Pods depends on which Kubernetes objects change:
 
 | Change | Updates `<name>-config` (`config-checksum`)? | Updates `credential-checksum`? | Rolls gateway Pods? | Notes |
 | --- | --- | --- | --- | --- |
-| `spec.access` (`serviceType`, `nodePort`, `annotations`) | No | No | **No** | Updates `<name>` in-place; `<name>-admin` stays `ClusterIP`. |
+| `spec.access` (`serviceType`, `nodePort`, `tlsNodePort`, `annotations`) | No | No | **No** | Updates `<name>` in-place; `<name>-admin` stays `ClusterIP`. |
 | `spec.replicas` | No | No | **No** | Scales Deployment replicas in-place; creates PodDisruptionBudget (PDB) when `> 1` or deletes it at `1`. |
-| `spec.routing.*`, `spec.pool.*`, `spec.frontend.maxClients`, `spec.frontend.clientIdleTimeout`, `spec.backend.topologyRefreshInterval`, `spec.observability.port` | **Yes** | No | **Yes** | Re-renders `<name>-config` and triggers a `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`). |
+| `spec.routing.*`, `spec.pool.*`, `spec.frontend.maxClients`, `spec.frontend.clientIdleTimeout`, `spec.frontend.tls.*`, `spec.backend.tls.*`, `spec.backend.topologyRefreshInterval`, `spec.observability.port` | **Yes** | No | **Yes** | Re-renders `<name>-config` and triggers a `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`). |
 | `spec.frontend.auth.mode` and `spec.frontend.auth.credential.*` | When the rendered `auth` block changes | When the mounted Secret entries change | **Yes**, if either changes | See [Configure authentication](./20-authentication.mdx). |
-| Mounted Secret data value rotation | No | **Yes** | **Yes** | ConfigMap stays byte-identical; `credential-checksum` triggers the rollout. |
+| Mounted password Secret data value rotation | No | **Yes** | **Yes** | ConfigMap stays byte-identical; `credential-checksum` triggers the rollout. |
+| In-place TLS Secret PEM rotation (same key set) | No | No | **No** | Kubelet updates the mounted volume symlink and `zixy` hot-reloads `SSL_CTX` within 5 seconds with zero connection drops; see [Configure TLS encryption and mTLS](./25-tls-encryption.mdx). |
 | `spec.resources`, `spec.image`, `spec.imagePullPolicy`, `spec.imagePullSecrets`, `spec.podAnnotations`, `spec.affinity`, `spec.nodeSelector`, `spec.tolerations`, `spec.securityContext` | No | No | **Yes** | Modifies the Deployment Pod template directly. |
 | `spec.switchover.policy` (multi-site only) | No | No | **No** | Written to `<name>-startup-intent` and pushed live via `POST /switch {op: "sync"}`. See [Configure automatic switchover and failback](./95-multi-site-dr/30-automatic-switchover.mdx). |
 

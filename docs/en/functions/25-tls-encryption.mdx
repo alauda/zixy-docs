@@ -1,0 +1,419 @@
+---
+weight: 25
+i18n:
+  title:
+    zh: 配置 TLS 加密与双向认证
+title: Configure TLS encryption and mTLS
+---
+
+# Configure TLS encryption and mTLS
+
+{/* cspell:ignore zixy zixygateway zixygateways mtls certmanager cacert */}
+
+Alauda Data Services Cache Proxy supports end-to-end TLS 1.2 and TLS 1.3
+encryption—with optional mutual TLS (mTLS)—on both the gateway-to-backend link
+and the client-to-gateway listener:
+
+- **Backend TLS** (`spec.backend.tls` or `spec.sites[].backend.tls`):
+  automatically inherited from TLS-enabled Cache E1 (`Redis`) and Cache E2
+  (`Valkey`) instances referenced through `instanceRef`, or configured
+  explicitly for address-based `endpoints` and overrides.
+- **Frontend client TLS** (`spec.frontend.tls`): runs in **dual-port mode** by
+  default (plaintext port `6379` plus TLS port `6380` simultaneously) for
+  staged migrations, or **TLS-only mode** (`plaintextEnabled: false`). Client
+  certificate verification (`clientAuth`) defaults to `None` (one-way TLS) and
+  supports `Optional` and `Required` (mTLS).
+- **Zero-downtime certificate hot reload**: `zixy` watches mounted TLS Secret
+  files every 5 seconds and swaps OpenSSL contexts in-place without dropping
+  active connections or restarting gateway Pods.
+
+## Before you begin
+
+- Create every referenced TLS `Secret` in the **same namespace** as the
+  `ZixyGateway`.
+- Use standard Kubernetes TLS Secret keys: `ca.crt` (PEM CA bundle), `tls.crt`
+  (PEM leaf certificate or full chain), and `tls.key` (PEM private key).
+- Install `cert-manager` only if you want `zixy-operator` to create and renew
+  a `cert-manager.io/v1` `Certificate` automatically through
+  `spec.frontend.tls.certificate`. Bring-your-own (BYO) Secrets require no
+  `cert-manager`.
+- Run at least `2` replicas (`spec.replicas >= 2`) so initial TLS enablement
+  and structural changes roll out without downtime.
+
+## Backend TLS (`spec.backend.tls`)
+
+### Automatic derivation for managed instances (`instanceRef`)
+
+When `spec.backend.instanceRef` (or a multi-site `spec.sites[].backend.instanceRef`)
+points to a TLS-enabled Cache E1 or Cache E2 instance and `tls.enabled` is
+omitted, `zixy-operator` enables backend TLS automatically and sets a stable
+Service DNS `serverName` so `VerifyFull` succeeds even when `zixy` dials
+discovered Pod IPs:
+
+| Referenced instance | Instance TLS field | Default Secret | Derived `serverName` (data) | Derived Sentinel TLS |
+| --- | --- | --- | --- | --- |
+| `Redis` (`cluster`) | `spec.enableTLS: true` | `<instance>-tls` | `<instance>.<namespace>` | Not applicable |
+| `Redis` (`standalone`) | `spec.enableTLS: true` | `<instance>-tls` | `rfr-<instance>-read-write.<namespace>` | Not applicable |
+| `Redis` (`sentinel`) | `spec.enableTLS: true` | `<instance>-tls` | `rfr-<instance>-read-write.<namespace>` | Enabled (`<instance>-tls`, `serverName: rfs-<instance>.<namespace>`) |
+| `Valkey` (`cluster`) | `spec.access.enableTLS: true` | `<instance>-tls` | `<instance>.<namespace>` | Not applicable |
+| `Valkey` (`failover`) | `spec.access.enableTLS` and `spec.sentinel.access.enableTLS` (independent) | `<instance>-tls` (data); `spec.sentinel.access.externalTLSSecret` or `<instance>-tls` (Sentinel) | `rfr-<instance>-readwrite.<namespace>` | Follows `spec.sentinel.access.enableTLS` (`serverName: rfs-<instance>.<namespace>` when enabled; explicitly disabled when data TLS is on and Sentinel TLS is off) |
+
+When the mounted Secret contains `tls.crt` and `tls.key` in addition to
+`ca.crt` (the default for `redis-operator` and `valkey-operator` TLS Secrets),
+`zixy` presents that client certificate automatically for backend mTLS.
+
+In multi-site gateways (`spec.sites`), `zixy-operator` also applies each site's
+resolved backend TLS settings to its own control-plane health and topology
+probes (`siteprobe`).
+
+### Backend TLS fields
+
+Set `spec.backend.tls` (or `spec.sites[].backend.tls`) to enable TLS on direct
+`endpoints` or override any derived `instanceRef` setting:
+
+| Field | Allowed values | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `true`, `false` | Inherited for `instanceRef`; `false` for `endpoints` | Enables TLS for backend data nodes. |
+| `secretName` | Secret name in same namespace | `<instance>-tls` for TLS-enabled `instanceRef` | Secret holding `ca.crt` and optional `tls.crt` + `tls.key` for mTLS. |
+| `verifyMode` | `VerifyFull`, `VerifyCA`, `InsecureSkipVerify` | `VerifyFull` | `VerifyFull` checks the CA chain, expiry, and SAN match against `serverName` (or the dialed host/IP); `VerifyCA` skips SAN matching; `InsecureSkipVerify` skips certificate verification. |
+| `serverName` | Hostname / DNS SAN | Derived Service DNS for `instanceRef` | Overrides SNI and SAN verification target for data nodes. |
+| `minVersion` | `"1.2"`, `"1.3"` | `"1.2"` | Minimum TLS protocol version. |
+| `sentinelEnabled` | `true`, `false` | Inherited from `enabled` (or `Valkey` `spec.sentinel.access.enableTLS`) | Overrides whether Sentinel connections use TLS (`sentinel` mode only). |
+| `sentinelSecretName` | Secret name in same namespace | `secretName` | Overrides the TLS Secret used for Sentinel connections. |
+| `sentinelServerName` | Hostname / DNS SAN | Derived `rfs-<instance>.<namespace>` for `instanceRef` | Overrides SNI and SAN verification target for Sentinel connections. |
+
+### Examples: backend TLS
+
+#### Auto-derived TLS for a managed `Redis` or `Valkey` instance
+
+No `spec.backend.tls` block is required when `my-tls-redis` has
+`spec.enableTLS: true` (or a `Valkey` has `spec.access.enableTLS: true`):
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: tls-backend-gw
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-tls-redis
+  replicas: 2
+EOF
+```
+
+Check `status.backend.tls` after creation to confirm the derived Secret name,
+`verifyMode`, and `serverName`.
+
+#### Explicit backend mTLS with address-based `endpoints`
+
+For cross-cluster Cache E1 or Cache E2 sites using `endpoints`, create a Secret
+containing the remote backend's CA (`ca.crt`) and client certificate pair
+(`tls.crt`, `tls.key`), then reference it under `spec.backend.tls`:
+
+```bash
+kubectl -n default create secret generic remote-backend-tls \
+  --from-file=ca.crt=./backend-ca.crt \
+  --from-file=tls.crt=./gateway-client.crt \
+  --from-file=tls.key=./gateway-client.key
+```
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: remote-tls-gw
+  namespace: default
+spec:
+  backend:
+    mode: cluster
+    endpoints:
+      - 10.20.30.40:6379
+      - 10.20.30.41:6379
+    credential:
+      secretName: remote-backend-auth
+    tls:
+      enabled: true
+      secretName: remote-backend-tls
+      verifyMode: VerifyFull
+      serverName: remote-cluster.prod
+      minVersion: "1.2"
+  replicas: 2
+EOF
+```
+
+## Frontend client TLS and mTLS (`spec.frontend.tls`)
+
+Enable client-to-gateway encryption under `spec.frontend.tls`. Frontend TLS and
+backend TLS are independent: you can terminate client TLS in front of a
+plaintext backend, connect over TLS to a TLS backend while serving plaintext
+clients, or encrypt both sides end-to-end.
+
+### Dual-port vs. TLS-only mode
+
+- **Dual-port mode (`plaintextEnabled: true`, default)**: gateway Pods listen
+  on plaintext port `6379` (`redis`) and TLS port `spec.frontend.tls.port`
+  (default `6380`, port name `redis-tls`) simultaneously. The client Service
+  `<name>` exposes both ports. Use this mode to migrate existing applications
+  gradually without a flag-day cutover.
+- **TLS-only mode (`plaintextEnabled: false`)**: `zixy` disables the plaintext
+  listener (`listener.port: 0`), and the client Service `<name>` exposes only
+  the TLS port (`redis-tls`). In TLS-only mode, `spec.frontend.tls.port` may
+  be set to `6379` if clients expect the standard port over TLS.
+
+### Frontend TLS fields
+
+| Field | Allowed values | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `true`, `false` | `false` | Turns on the client-facing TLS listener. Requires `secretName` or `certificate`. |
+| `port` | `1`–`65535` | `6380` | TLS listener port on the Pod and client Service (`redis-tls`). Must differ from `6379` when `plaintextEnabled: true`, from `spec.observability.port`, and from `spec.observability.metricsPort` when `secureMetrics: true`. |
+| `plaintextEnabled` | `true`, `false` | `true` | Keeps plaintext port `6379` open alongside `port`. Set to `false` for TLS-only mode. |
+| `secretName` | Secret name in same namespace | `<name>-frontend-tls` when `certificate` is set | TLS Secret holding server `tls.crt` and `tls.key` (plus optional `ca.crt` when `clientCASecretName` is omitted). |
+| `certificate` | `FrontendTLSCertificate` | Unset | Asks `zixy-operator` to manage a `cert-manager.io/v1` `Certificate` (`<name>-frontend-tls`) that issues and renews `secretName`. |
+| `clientAuth` | `None`, `Optional`, `Required` | `None` | Client certificate policy. `None` is one-way TLS; `Optional` verifies a client certificate if presented; `Required` enforces mTLS. |
+| `clientCASecretName` | Secret name in same namespace | `secretName` (when `clientAuth != None`) | Separate Secret holding `ca.crt` to verify client certificates under `Optional` or `Required`. |
+| `minVersion` | `"1.2"`, `"1.3"` | `"1.2"` | Minimum TLS protocol version accepted from clients. |
+| `handshakeTimeout` | Duration `>= 0s` | `"10s"` | Maximum time allowed to complete a client TLS handshake (`"0s"` disables the timeout). |
+
+When `spec.access.serviceType` is `NodePort`, pin the TLS node port separately
+with `spec.access.tlsNodePort` (see
+[Configure access, routing, and pooling](./30-access-and-routing.mdx)).
+
+### `cert-manager` integration (`spec.frontend.tls.certificate`)
+
+| Field | Required | Default | Description |
+| --- | --- | --- | --- |
+| `issuerRef.name` | Yes | (required) | Name of the `cert-manager` `Issuer` or `ClusterIssuer`. |
+| `issuerRef.kind` | No | `ClusterIssuer` | `ClusterIssuer` or `Issuer`. |
+| `issuerRef.group` | No | `cert-manager.io` | API group of the issuer resource. |
+| `duration` | No | `cert-manager` default (`90d`) | Requested certificate lifetime (must be `> 0s`). |
+| `renewBefore` | No | `cert-manager` default | Lead time before expiry when `cert-manager` renews the certificate. |
+| `dnsNames` | No | Empty | Extra DNS SANs appended to the default Service DNS SANs (`<name>`, `<name>.<ns>`, `<name>.<ns>.svc`, `<name>.<ns>.svc.cluster.local`). |
+| `ipAddresses` | No | Empty | Extra IP SANs added to the issued certificate (for example, a `LoadBalancer` IP). |
+
+`zixy-operator` creates the `Certificate` resource even before the target
+Secret exists, then reconciles the gateway automatically as soon as
+`cert-manager` populates the Secret. If the `cert-manager` `Certificate` CRD is
+absent from the cluster, the operator reports the missing CRD in `status.message`.
+
+### Examples: frontend TLS
+
+#### Dual-port one-way TLS with a bring-your-own Secret
+
+Create the server TLS Secret (issued for `<name>.<namespace>.svc` and any
+external DNS names clients dial):
+
+```bash
+kubectl -n default create secret tls app-cache-server-tls \
+  --cert=./gateway-server.crt \
+  --key=./gateway-server.key
+```
+
+Enable dual-port TLS (`6379` plaintext + `6380` TLS, `clientAuth: None`):
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: app-cache
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-tls-redis
+  frontend:
+    tls:
+      enabled: true
+      port: 6380
+      plaintextEnabled: true
+      secretName: app-cache-server-tls
+      clientAuth: None
+      minVersion: "1.2"
+  replicas: 2
+EOF
+```
+
+#### TLS-only mutual TLS (mTLS) with TLS 1.3 and a dedicated client CA
+
+Store the client-verifying CA in a separate Secret so server and client CAs
+rotate independently:
+
+```bash
+kubectl -n default create secret generic app-cache-client-ca \
+  --from-file=ca.crt=./client-ca.crt
+```
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: strict-mtls-gw
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Valkey
+      name: my-valkey
+  frontend:
+    tls:
+      enabled: true
+      port: 6380
+      plaintextEnabled: false
+      secretName: app-cache-server-tls
+      clientAuth: Required
+      clientCASecretName: app-cache-client-ca
+      minVersion: "1.3"
+      handshakeTimeout: 10s
+  replicas: 2
+EOF
+```
+
+#### Automated frontend certificates with `cert-manager`
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: certmgr-gw
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-redis
+  frontend:
+    tls:
+      enabled: true
+      port: 6380
+      plaintextEnabled: false
+      certificate:
+        issuerRef:
+          name: corp-ca-issuer
+          kind: ClusterIssuer
+        duration: 720h
+        renewBefore: 360h
+        dnsNames:
+          - cache.example.com
+  replicas: 2
+EOF
+```
+
+`zixy-operator` creates `Certificate/certmgr-gw-frontend-tls`, waits for
+`cert-manager` to populate `Secret/certmgr-gw-frontend-tls`, and starts the
+gateway Deployment automatically.
+
+## Secret isolation and PEM validation
+
+- TLS Secrets are mounted read-only (`defaultMode: 0400`) under
+  `/etc/gateway/tls/<secret-name>/` inside the **`gateway` container only**.
+  Neither the `render-config` init container nor the `metrics-proxy` sidecar
+  mounts TLS Secrets, and certificate or private-key bytes never appear in
+  `<name>-config` or `status`.
+- Before updating a Pod template, `zixy-operator` parses every referenced TLS
+  Secret to verify valid PEM certificates (`ca.crt`) and a matching X.509
+  certificate/private-key pair (`tls.crt` + `tls.key`). Missing or malformed
+  Secrets set `SpecAccepted=False` (`CredentialMissing`) while leaving running
+  Pods untouched.
+
+## Zero-downtime certificate hot reload
+
+`zixy` hot-reloads frontend, backend, and Sentinel TLS certificates in-place
+without restarting Pods or interrupting active connections:
+
+1. **Directory volume mounts**: `zixy-operator` mounts each TLS Secret as a
+   directory volume (never `subPath`), so kubelet atomically updates the
+   `..data` symlink inside running Pods whenever the Secret changes (whether
+   updated by `cert-manager` or `kubectl apply`).
+2. **No rollout on PEM-only rotation**: updating PEM bytes inside an
+   already-mounted Secret key leaves both `config-checksum` and
+   `credential-checksum` unchanged, so `zixy-operator` does not roll gateway
+   Pods. (`zixy-operator` still validates the updated Secret PEM on reconcile
+   and reports errors on `ZixyGateway` status.)
+3. **Automatic 5-second reload**: `zixy`'s background TLS watcher checks
+   configured `ca.crt`, `tls.crt`, and `tls.key` files every 5 seconds via
+   `stat(2)` (following symlinks). When any file changes, `zixy` builds a fresh
+   OpenSSL `SSL_CTX` and swaps it atomically:
+   - Existing frontend and backend TLS connections keep running uninterrupted
+     on their negotiated TLS sessions.
+   - Every new TLS handshake immediately uses the rotated certificate and CA
+     bundle.
+   - `zixy_tls_cert_not_after_seconds` updates to the new leaf certificate's
+     expiry timestamp, and `zixy_tls_reloads_total{side,result="ok"}`
+     increments.
+4. **Fail-safe on corrupt PEM**: if a mounted file contains corrupt or
+   mismatched PEM data, `zixy` leaves the previous valid `SSL_CTX` active,
+   increments `zixy_tls_reloads_total{side,result="error"}`, and triggers the
+   bundled `ZixyTLSReloadFailed` alert.
+5. **Structural changes still roll Pods**: changing a `secretName`, enabling or
+   disabling TLS, or adding/removing a key from a Secret (for example, adding
+   `tls.crt`/`tls.key` to a CA-only backend Secret) updates `<name>-config`
+   (`config-checksum`) and Deployment volume definitions, triggering a normal
+   `RollingUpdate`.
+
+### Manual immediate reload (`POST /tls/reload`)
+
+On multi-site gateways (where `<name>-admin-token` is configured for operator
+control routes), administrators can force an immediate reload on a Pod after
+kubelet syncs the volume instead of waiting for the 5-second watcher tick:
+
+```bash
+TOKEN=$(kubectl -n <namespace> get secret <name>-admin-token \
+  -o jsonpath='{.data.token}' | base64 -d)
+
+kubectl -n <namespace> port-forward pod/<pod-name> 9736:9736 &
+curl -s -X POST -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:9736/tls/reload
+```
+
+`POST /tls/reload` returns `200 OK` (`{"reloaded":...}`) when all active TLS
+contexts reload cleanly, or `500 Internal Server Error` if any context fails to
+parse (while keeping the previously active TLS context serving). Single-backend
+gateways leave `admin.token_hash` empty and rely on the automatic 5-second file
+watcher.
+
+## Verify TLS, mTLS, and hot reload
+
+1. Confirm client Service ports (`6379` and/or `6380`) and resolved backend TLS
+   status:
+
+   ```bash
+   kubectl -n default get svc app-cache
+   kubectl -n default get zgw app-cache -o jsonpath='{.status.backend.tls}{"\n"}'
+   ```
+
+2. Test a TLS client connection (add `--cert` and `--key` when `clientAuth` is
+   `Required`):
+
+   ```bash
+   # One-way TLS on port 6380
+   redis-cli --tls --cacert ./server-ca.crt \
+     -h app-cache.default.svc -p 6380 --askpass \
+     SET zixy:tls:check ok
+
+   # Mutual TLS (mTLS)
+   redis-cli --tls --cacert ./server-ca.crt \
+     --cert ./client.crt --key ./client.key \
+     -h strict-mtls-gw.default.svc -p 6380 --askpass \
+     GET zixy:tls:check
+   ```
+
+3. Inspect TLS handshake, certificate expiry, and reload metrics on `/metrics`
+   (see [Monitor and alert on gateways](./75-monitoring-and-alerts.mdx)):
+
+   ```bash
+   TOKEN=$(kubectl -n cpaas-system create token vm-sa --duration=10m)
+   curl -k -s -H "Authorization: Bearer ${TOKEN}" https://127.0.0.1:8443/metrics \
+     | grep -E '^zixy_tls_'
+   ```
+
+   Expect lines for `zixy_tls_handshakes_total{side="frontend",result="ok"}`,
+   `zixy_tls_handshakes_total{side="backend",result="ok"}`,
+   `zixy_tls_cert_not_after_seconds{side="frontend"}`, and
+   `zixy_tls_reloads_total{side="frontend",result="ok"}`.
