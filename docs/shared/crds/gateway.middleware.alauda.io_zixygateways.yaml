@@ -1274,13 +1274,34 @@ spec:
                 default: {}
                 description: Observability configures the metrics and probe endpoint.
                 properties:
-                  port:
-                    default: 9736
-                    description: Port is the admin HTTP listener port.
+                  metricsPort:
+                    default: 8443
+                    description: |-
+                      MetricsPort is the HTTPS port serving RBAC-protected `/metrics` when
+                      SecureMetrics is true. Ignored when SecureMetrics is false.
                     format: int32
                     maximum: 65535
                     minimum: 1
                     type: integer
+                  port:
+                    default: 9736
+                    description: |-
+                      Port is the admin HTTP listener port for probes and operator control
+                      routes. When SecureMetrics is true, `/metrics` on this port is refused
+                      with 403 Forbidden and metrics are served on MetricsPort instead.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  secureMetrics:
+                    default: true
+                    description: |-
+                      SecureMetrics serves Prometheus `/metrics` over HTTPS on MetricsPort,
+                      authenticated via Kubernetes TokenReview and authorized via
+                      SubjectAccessReview (`nonResourceURLs: ["/metrics"]`, verb `get`), using
+                      a lightweight sidecar running the operator image. Set to false to expose
+                      unauthenticated HTTP `/metrics` directly on Port.
+                    type: boolean
                   serviceMonitor:
                     default: false
                     description: |-
@@ -1291,6 +1312,19 @@ spec:
                       Requires the Prometheus operator CRDs.
                     type: boolean
                 type: object
+                x-kubernetes-validations:
+                - message: observability.port cannot be 6379 (reserved for the client
+                    RESP listener)
+                  rule: '!has(self.port) || self.port != 6379'
+                - message: observability.metricsPort cannot be 6379 (reserved for
+                    the client RESP listener)
+                  rule: '!(has(self.secureMetrics) ? self.secureMetrics : true) ||
+                    !has(self.metricsPort) || self.metricsPort != 6379'
+                - message: observability.metricsPort must differ from observability.port
+                    when secureMetrics is enabled
+                  rule: '!(has(self.secureMetrics) ? self.secureMetrics : true) ||
+                    (has(self.metricsPort) ? self.metricsPort : 8443) != (has(self.port)
+                    ? self.port : 9736)'
               podAnnotations:
                 additionalProperties:
                   type: string

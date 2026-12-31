@@ -105,15 +105,20 @@ for details.
 Data-plane observability is metrics-driven via `/metrics`, plus single-line
 JSON switch events written to stderr in multi-site mode.
 
-### Unauthenticated read-only admin routes
+### Admin probe routes and optional insecure metrics
 
-The admin HTTP listener (default port `9736`) binds `::` (or `0.0.0.0` on
-IPv4-only kernels) so kubelet probes and Prometheus can reach `/readyz`,
-`/healthz`, and `/metrics` without authentication.
+By default (`spec.observability.secureMetrics: true`), Prometheus `/metrics` is
+served over HTTPS on `spec.observability.metricsPort` (default `8443`) behind
+Kubernetes `TokenReview` and `SubjectAccessReview`, and `/metrics` on the HTTP
+admin port (`9736`) returns `403 Forbidden`.
 
-`/switch` and the switchover inspection endpoints require the operator's bearer
-token; gateway Pods store only its SHA-256 digest. Restrict Pod-network access
-to the admin port with a `NetworkPolicy`.
+Read-only probe routes (`/readyz`, `/healthz`, and `/livez`) remain
+unauthenticated on `spec.observability.port` (`9736`) so kubelet probes can
+reach them. Setting `spec.observability.secureMetrics: false` removes the
+`metrics-proxy` sidecar and exposes unauthenticated HTTP `/metrics` on port
+`9736`. `/switch` and the switchover inspection routes require the operator's
+bearer token; gateway Pods store only its SHA-256 digest. Restrict Pod-network
+access to both ports with a `NetworkPolicy`.
 
 ## Transport, backend connections, and CRD discovery
 

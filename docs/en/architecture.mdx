@@ -32,8 +32,8 @@ pairs switch manually only, and `Failover` does not drain in-flight writes. See
 | Declarative API | `ZixyGateway`, `ZixyGatewayOperation` | Declares single-backend or multi-site config, authentication, routing, pooling, access, switchover policy, and manual switchover requests. |
 | Admission control | Three mutating webhooks (`zixy-operator`) | Validates new gateways strictly (name length, memory floor, Secrets, backend reachability, and site replication) and fills `sites[].serviceID` and `switchover.architecture`. Keeps updates lenient for emergency edits, and checks operations without dialling sites. |
 | Reconciler & Orchestrator | `ZixyGatewayReconciler`, `OperationReconciler`, `orchestrator.Engine` | Resolves backends in read-only mode, plans site membership, renders credential-free config, and manages child objects. Persists the compare-and-swap (CAS) decision record in `status.switchover`, drives switchovers over `POST /switch`, and deletes finished operations after `--operation-ttl`. |
-| Kubernetes workload | Deployment `<name>`, Services `<name>` and `<name>-admin`, ConfigMaps `<name>-config`, `<name>-accepted-spec`, `<name>-startup-intent` (multi-site), Secret `<name>-admin-token` (multi-site), PodDisruptionBudget (PDB) `<name>` when `replicas > 1`, optional `ServiceMonitor` | Runs `zixy` Pods with rolling updates (`maxUnavailable: 0`, `maxSurge: 1`), preferred cross-node pod anti-affinity, and isolated credential mounts. |
-| Data plane | `gateway` container (`zixy`) and `render-config` init container | Renders credentials into tmpfs at Pod startup and terminates client Redis® Serialization Protocol (RESP) traffic on port `6379`. Routes commands to primaries or replicas, enforces switch gates and generation floors, and serves admin and metrics HTTP on `spec.observability.port` (default `9736`). |
+| Kubernetes workload | Deployment `<name>`, Services `<name>` and `<name>-admin`, ConfigMaps `<name>-config`, `<name>-accepted-spec`, `<name>-startup-intent` (multi-site), Secret `<name>-admin-token` (multi-site), ServiceAccount `<name>` and ClusterRoleBinding `zixy-gateway-metrics-auth-<uid>` when `secureMetrics` is `true`, PodDisruptionBudget (PDB) `<name>` when `replicas > 1`, optional `ServiceMonitor` | Runs `zixy` Pods with rolling updates (`maxUnavailable: 0`, `maxSurge: 1`), preferred cross-node pod anti-affinity, isolated credential mounts, and RBAC-enforced HTTPS metrics. |
+| Data plane | `gateway` container (`zixy`), `render-config` init container, and `metrics-proxy` sidecar (default when `secureMetrics: true`) | Renders credentials into tmpfs at Pod startup and terminates client Redis® Serialization Protocol (RESP) traffic on port `6379`. Routes commands to primaries or replicas, enforces switch gates and generation floors, and serves RBAC-protected HTTPS `/metrics` on `spec.observability.metricsPort` (default `8443`) plus probes and control routes on `spec.observability.port` (default `9736`). |
 
 ### Reconcile turn and last-accepted spec
 
@@ -98,17 +98,36 @@ rendered ConfigMap or triggers a gateway rollout:
 
 ### Dual-stack listeners and Service separation
 
-Both the RESP client listener (port `6379`) and the admin HTTP listener
-(default port `9736`) bind `::` with `IPV6_V6ONLY=0`. This supports IPv4, IPv6,
-and dual-stack Pods, falling back to `0.0.0.0` on IPv4-only kernels.
+The RESP client listener (port `6379`) binds `::` with `IPV6_V6ONLY=0`,
+supporting IPv4, IPv6, and dual-stack Pods while falling back to `0.0.0.0` on
+IPv4-only kernels.
 
-The admin listener is exposed only on a separate `ClusterIP` Service named
-`<name>-admin`. Changing `spec.access.serviceType` to `NodePort` or
-`LoadBalancer` affects only `<name>` and never exposes `/metrics`, `/healthz`,
-or `/readyz` externally. Because the admin listener binds `::` on the Pod
-network, add a `NetworkPolicy` that limits `spec.observability.port` (default
-`9736`) to Prometheus, kubelet probes, and, for multi-site gateways,
-`zixy-operator` Pods.
+When `spec.observability.secureMetrics` is `true` (the default), `zixy` binds
+its internal admin HTTP listener to `127.0.0.1` only (default internal port
+`19736`). The `metrics-proxy` sidecar (running `/manager metrics-proxy` from
+the operator image) terminates external dual-stack traffic on two ports:
+
+- HTTPS `spec.observability.metricsPort` (default `8443`, Service port
+  `https`): authenticates callers via Kubernetes `TokenReview` and authorizes
+  `get` on `/metrics` via `SubjectAccessReview`, then proxies `GET /metrics`
+  to local `zixy`.
+- HTTP `spec.observability.port` (default `9736`, Service port `admin`):
+  refuses `/metrics` with `403 Forbidden`, serves `/livez` via a loopback TCP
+  check to `zixy`, and proxies `/readyz`, `/healthz`, and token-protected
+  `/switch` routes.
+
+Pod-level `automountServiceAccountToken` is `false`. The dedicated gateway
+`ServiceAccount/<name>` token is mounted read-only into `metrics-proxy` only,
+so the `gateway` container never sees a Kubernetes token. Setting
+`spec.observability.secureMetrics: false` omits the sidecar and binds `zixy`
+directly to `::` on `spec.observability.port`.
+
+Admin and metrics ports are exposed only on a separate `ClusterIP` Service
+named `<name>-admin`. Changing `spec.access.serviceType` to `NodePort` or
+`LoadBalancer` affects only `<name>` and never exposes metrics or probes
+externally. Add a `NetworkPolicy` to restrict `spec.observability.metricsPort`
+to Prometheus scrapers and `spec.observability.port` to kubelet probes and,
+for multi-site gateways, `zixy-operator` Pods.
 
 ### Probes, sizing, and rollout behavior
 
@@ -117,10 +136,12 @@ Readiness uses HTTP `GET /readyz` on the admin port (`initialDelaySeconds: 5`,
 multi-site mode, it also waits for its switch gate to open, which requires the
 operator under `orchestration: Operator`.
 
-Liveness uses a TCP socket check on the admin port (`initialDelaySeconds: 15`,
-`periodSeconds: 20`). It intentionally avoids `/healthz`, which reflects
-backend health, so a backend outage does not cause kubelet to restart gateway
-Pods.
+Liveness avoids `/healthz`, which reflects backend health, so a backend outage
+does not cause kubelet to restart gateway Pods. With `secureMetrics: true`,
+`livenessProbe` calls `GET /livez` on the admin port (`initialDelaySeconds:
+15`, `periodSeconds: 20`), which performs a loopback TCP dial to `zixy`. With
+`secureMetrics: false`, `livenessProbe` runs a direct TCP socket check on the
+admin port.
 
 `listener.workers` is rendered as `null` so `zixy` derives its worker thread
 count from the container CPU cgroup limit (`spec.resources.limits.cpu`, default

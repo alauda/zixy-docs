@@ -47,11 +47,12 @@ Verify these requirements before installing Alauda Data Services Cache Proxy:
   Pod must reach every site for `INFO activeredis` probes and every gateway Pod
   IP on `spec.observability.port` (default `9736`), even without webhooks.
 - Image pull access on every node that schedules gateway Pods for both the
-  operator image and the `zixy` gateway image. The operator image runs both the
-  controller manager and each gateway Pod's `render-config` init container, and
-  both images are listed in the delivered package `relatedImages`. For private
-  registries, configure cluster pull credentials or set `spec.imagePullSecrets`
-  on each `ZixyGateway`.
+  operator image and the `zixy` gateway image. The operator image runs the
+  controller manager, each gateway Pod's `render-config` init container, and the
+  `metrics-proxy` sidecar when `spec.observability.secureMetrics` is `true`
+  (default). Both images are listed in the delivered package `relatedImages`.
+  For private registries, configure cluster pull credentials or set
+  `spec.imagePullSecrets` on each `ZixyGateway`.
 
 Earlier OperatorHub releases display the backend operators under their previous
 names: **Alauda Cache Service E1** (versions 5.1.0 and 5.1.1) and **Alauda

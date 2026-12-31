@@ -10,22 +10,26 @@ title: Restrict admin endpoint access with NetworkPolicy
 
 {/* cspell:ignore zixy zixygateway zixygateways healthz readyz cpaas */}
 
-Restrict ingress to each gateway Pod's admin HTTP port
+Restrict ingress to each gateway Pod's HTTPS metrics port
+(`spec.observability.metricsPort`, default `8443`) and admin HTTP port
 (`spec.observability.port`, default `9736`) with a Kubernetes `NetworkPolicy`.
-Allow only Prometheus, `zixy-operator`, and kubelet probes on the admin port
-while keeping port `6379` open to application clients.
+Allow Prometheus on port `8443`, `zixy-operator` and kubelet probes on port
+`9736`, and application clients on port `6379`.
 
 ## Why a `NetworkPolicy` is needed
 
 The `<name>-admin` Service is always `ClusterIP` and never inherits
-`spec.access.serviceType` or `spec.access.annotations`. Inside each gateway
-Pod, however, `zixy` binds `::` (falling back to `0.0.0.0` on IPv4-only
-kernels) on the admin port so kubelet probes and Prometheus can connect.
+`spec.access.serviceType` or `spec.access.annotations`. By default
+(`spec.observability.secureMetrics: true`), `metrics-proxy` already requires
+HTTPS and Kubernetes RBAC (`TokenReview` and `SubjectAccessReview`) on port
+`8443` and refuses `/metrics` with `403 Forbidden` on port `9736`.
 
-Without a `NetworkPolicy`, any Pod in the cluster can query unauthenticated
-`GET /metrics`, `GET /healthz`, and `GET /readyz` directly on `<name>-admin` or
-the gateway Pod IP. Control routes such as `/switch` still require the
-operator's bearer token, which is verified against `admin.token_hash`.
+Even with `secureMetrics: true`, read-only probe routes (`GET /healthz`,
+`GET /readyz`, `GET /livez`) stay reachable on port `9736` without
+authentication so kubelet probes work. If you set
+`spec.observability.secureMetrics: false`, unauthenticated `GET /metrics` is
+also exposed on port `9736`. Control routes such as `/switch` always require
+the operator's bearer token verified against `admin.token_hash`.
 `zixy-operator` does not create a `NetworkPolicy` automatically.
 
 ## Before you begin
@@ -56,24 +60,27 @@ Allow only the required TCP ingress paths:
 | Port | Purpose | Allowed sources |
 | --- | --- | --- |
 | `6379` (`redis`) | Client Redis® Serialization Protocol (RESP) traffic | Application Pods (and load balancer or node ingress if `spec.access.serviceType` is `LoadBalancer` or `NodePort`). |
-| `9736` (`admin`, or custom `spec.observability.port`) | `/metrics`, `/healthz`, `/readyz`, and multi-site `/switch` routes | Prometheus scrapers, kubelet probes, and `zixy-operator` (required for multi-site orchestration). |
+| `8443` (`metrics-https`, or custom `spec.observability.metricsPort`) | HTTPS RBAC-protected `/metrics` (when `secureMetrics: true`, default) | Prometheus or VictoriaMetrics (`vmagent`) scrapers. |
+| `9736` (`admin`, or custom `spec.observability.port`) | `/healthz`, `/readyz`, `/livez`, multi-site `/switch` routes (and HTTP `/metrics` only when `secureMetrics: false`) | Kubelet probes, `zixy-operator` (required for multi-site orchestration), and Prometheus only if `secureMetrics: false`. |
 
 <Directive type="warning" title="Verify kubelet probe traffic on your CNI">
 Kubelet sends `readinessProbe` (`HTTP GET /readyz`) and `livenessProbe`
-(`TCP :9736`) from the node's host network. Most CNIs (including Calico,
-Cilium, and Kube-OVN) permit host-local kubelet probes automatically, but some
-CNI configurations evaluate them against ingress rules. Check Pod readiness
-immediately after applying the policy, and add a node-CIDR `ipBlock` rule on
-port `9736` if probes begin failing.
+(`HTTP GET /livez`, or `TCP :9736` when `secureMetrics: false`) from the node's
+host network. Most CNIs (including Calico, Cilium, and Kube-OVN) permit
+host-local kubelet probes automatically, but some CNI configurations evaluate
+them against ingress rules. Check Pod readiness immediately after applying the
+policy, and add a node-CIDR `ipBlock` rule on port `9736` if probes begin
+failing.
 </Directive>
 
 ## Apply the `NetworkPolicy`
 
 This policy targets a gateway named `orders-gateway` in namespace `prod-cache`.
 It allows port `6379` only from Pods labeled `access-orders-cache: "true"` in
-the same namespace, and allows port `9736` only from Prometheus and
-`zixy-operator`. Adjust namespace names, Pod labels, and `observability.port`
-to match your cluster:
+the same namespace, port `8443` only from Prometheus or `vmagent`, and port
+`9736` only from `zixy-operator`. Adjust namespace names, Pod labels, and
+`observability` ports to match your cluster (add the scraper selector to port
+`9736` if you set `secureMetrics: false`):
 
 ```bash
 kubectl apply -f - <<'EOF'
@@ -99,7 +106,7 @@ spec:
               access-orders-cache: "true"
     - ports:
         - protocol: TCP
-          port: 9736
+          port: 8443
       from:
         - namespaceSelector:
             matchLabels:
@@ -111,6 +118,10 @@ spec:
                 values:
                   - prometheus
                   - vmagent
+    - ports:
+        - protocol: TCP
+          port: 9736
+      from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: zixy-system
@@ -138,12 +149,12 @@ trusted client Pods as shown above.
    kubectl -n prod-cache get pods -l app.kubernetes.io/instance=orders-gateway
    ```
 
-2. Confirm an unlabeled Pod cannot reach `<name>-admin:9736`:
+2. Confirm an unlabeled Pod cannot reach `<name>-admin:8443` or `<name>-admin:9736`:
 
    ```bash
    kubectl -n prod-cache run netpol-deny-check --rm -it --restart=Never \
      --image=<curl-image> -- \
-     curl -m 3 -sS http://orders-gateway-admin:9736/metrics
+     curl -k -m 3 -sS https://orders-gateway-admin:8443/metrics
    ```
 
    Expected result: connection timeout (`Operation timed out`).

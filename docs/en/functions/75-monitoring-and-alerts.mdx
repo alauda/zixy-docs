@@ -10,10 +10,13 @@ title: Monitor and alert on gateways
 
 {/* cspell:ignore zixy zixygateway zixygateways healthz readyz cpaas */}
 
-Gateway Pods (`zixy`) expose `/healthz`, `/readyz`, and Prometheus `/metrics`
-on `spec.observability.port` (default `9736`) through the cluster-internal
-`<name>-admin` Service. The operator (`zixy-operator`) exposes multi-site switchover metrics
-(`zixy_operator_*`) over HTTPS on port `8443`. It also reconciles cluster-wide
+Gateway Pods (`zixy`) expose Prometheus `/metrics` over HTTPS on
+`spec.observability.metricsPort` (default `8443`) with Kubernetes
+authentication and authorization enabled by default, and expose `/healthz`,
+`/readyz`, and `/livez` on `spec.observability.port` (default `9736`) through
+the cluster-internal `<name>-admin` Service. The operator (`zixy-operator`)
+exposes multi-site switchover metrics (`zixy_operator_*`) over HTTPS on port
+`8443` with the same Kubernetes RBAC check. It also reconciles cluster-wide
 `ServiceMonitor` resources, the 16-alert `PrometheusRule/zixy-switchover` rule
 set, and embedded Alauda Container Platform `MonitorDashboard` resources.
 
@@ -25,42 +28,75 @@ set, and embedded Alauda Container Platform `MonitorDashboard` resources.
   carrying `prometheus: kube-prometheus` (plus `role: alert-rules` for alerting
   rules).
 - Grant the Prometheus `ServiceAccount` RBAC permission to `get` the
-  non-resource URL `/metrics`. The operator ships
-  `ClusterRole/zixy-operator-metrics-reader` for this; see
-  [Grant Prometheus access to operator metrics](#grant-prometheus-access-to-operator-metrics).
+  non-resource URL `/metrics` (already granted to `cpaas-system/vm-sa` on
+  Alauda Container Platform 4.5). The operator ships
+  `ClusterRole/zixy-operator-metrics-reader` for custom scrapers; see
+  [Grant Prometheus access to metrics](#grant-prometheus-access-to-operator-metrics).
 
-## Gateway admin HTTP endpoint (`spec.observability`)
+## Gateway admin and metrics endpoints (`spec.observability`)
 
-Configure each `ZixyGateway`'s data-plane observability listener under
+Configure each `ZixyGateway`'s data-plane observability listeners under
 `spec.observability`:
 
 | Field | Allowed values | Default | Description |
 | --- | --- | --- | --- |
-| `spec.observability.port` | Integer `1`–`65535` | `9736` | TCP port of the gateway admin HTTP listener (`admin.port`) and `<name>-admin` Service. |
+| `spec.observability.port` | Integer `1`–`65535` (cannot be `6379`) | `9736` | TCP port of the admin HTTP listener (probes and multi-site control routes) on `<name>-admin` (port name `admin`). |
+| `spec.observability.secureMetrics` | `true`, `false` | `true` | Serves `/metrics` over HTTPS on `metricsPort` behind Kubernetes `TokenReview` and `SubjectAccessReview` using the `metrics-proxy` sidecar. Set to `false` to serve unauthenticated HTTP `/metrics` directly on `port`. |
+| `spec.observability.metricsPort` | Integer `1`–`65535` (cannot be `6379` or equal to `port` when `secureMetrics: true`) | `8443` | TCP port of the HTTPS RBAC-protected `/metrics` listener on `<name>-admin` (port name `https`). Ignored when `secureMetrics` is `false`. |
 | `spec.observability.serviceMonitor` | `true`, `false` | `false` | Requests a per-gateway `ServiceMonitor` named `<name>`. Effective **only** when cluster-wide `ServiceMonitor` installation is disabled (`SKIP_SERVICEMONITOR_INSTALL=true`). |
 
-The operator binds `admin.addr` to `::` (dual-stack, falling back to `0.0.0.0`
-on IPv4-only kernels), sets `admin.enabled: true`, and publishes it only
-through `<name>-admin` (`ClusterIP`, port name `admin`, label
-`app.kubernetes.io/component: admin`).
+When `secureMetrics` is `true` (the default):
 
-### Public probe and metrics routes
+- `zixy` binds its internal admin HTTP listener to `127.0.0.1` only (default
+  internal port `19736`), so no Pod on the network can reach unauthenticated
+  `/metrics` directly.
+- A lightweight `metrics-proxy` sidecar (reusing the `zixy-operator` image with
+  `/manager metrics-proxy`) listens on `metricsPort` (HTTPS, in-memory
+  self-signed certificate rotated automatically before expiry, HTTP/2 disabled
+  by default) and `port` (HTTP).
+- On `metricsPort` (Service port `https`), `metrics-proxy` validates caller
+  bearer tokens via Kubernetes `TokenReview`, checks `get` on non-resource URL
+  `/metrics` via `SubjectAccessReview`, strips the incoming `Authorization`
+  header, and proxies `GET /metrics` to local `zixy`. Missing or invalid tokens
+  return `401 Unauthorized`; unauthorized callers return `403 Forbidden`.
+- On `port` (Service port `admin`), `metrics-proxy` rejects `/metrics` with
+  `403 Forbidden`, answers `/livez` by opening a TCP connection to local
+  `zixy`, and proxies `/readyz`, `/healthz`, and token-protected control routes
+  unchanged.
+- Each gateway receives a dedicated `ServiceAccount/<name>` bound to the shared
+  `ClusterRole/zixy-gateway-metrics-auth` (`create` on `tokenreviews` and
+  `subjectaccessreviews`) through `ClusterRoleBinding/zixy-gateway-metrics-auth-<uid>`.
+  Pod-level `automountServiceAccountToken` is `false`; the token is mounted
+  read-only into `metrics-proxy` only, so the `gateway` container never sees a
+  Kubernetes token. Deleting the `ZixyGateway` removes its `ClusterRoleBinding`
+  and `ServiceAccount` without requiring a finalizer, and an operator startup
+  sweep removes any binding left behind while the operator was offline.
 
-Three read-only `GET` routes on `<name>-admin:<port>` require no authentication
-so kubelet probes and Prometheus can query them directly:
+Setting `spec.observability.secureMetrics: false` omits the sidecar,
+`ServiceAccount`, and `ClusterRoleBinding`, and binds `zixy` directly to `::`
+on `spec.observability.port`.
 
-| Endpoint | HTTP status & response | Purpose |
-| --- | --- | --- |
-| `GET /healthz` | `200 OK` (`{"status":"ok",...}`) or `503 Service Unavailable` (`{"status":"unavailable",...}`) | Reports backend health, `snapshot` state, and Sentinel vote details when applicable. Not used for `livenessProbe`. |
-| `GET /readyz` | `200 OK` (`{"status":"ready",...}`) or `503 Service Unavailable` (`{"status":"not_ready",...}`) | Wired to `readinessProbe` (`initialDelaySeconds: 5`, `periodSeconds: 5`, `timeoutSeconds: 3`, `failureThreshold: 3`). Removes NotReady Pods from the client Service without restarting them. |
-| `GET /metrics` | `200 OK` (`text/plain; version=0.0.4; charset=utf-8`) | Exposes `zixy_*` data-plane metrics (per-worker counters summed across worker threads) and process-wide `process_*` metrics. |
+In both modes, the operator publishes observability ports only through
+`<name>-admin` (`ClusterIP`, label `app.kubernetes.io/component: admin`, plus
+`gateway.middleware.alauda.io/metrics-scheme: https` or `http`).
+
+### Metrics and probe routes
+
+| Endpoint | Port and auth (default `secureMetrics: true`) | HTTP status & response | Purpose |
+| --- | --- | --- | --- |
+| `GET /metrics` | `<name>-admin:8443` (HTTPS + K8s SA Bearer token + RBAC `get /metrics`) | `200 OK` (`text/plain; version=0.0.4; charset=utf-8`), `401`, or `403` | Exposes `zixy_*` data-plane metrics (per-worker counters summed across worker threads) and process-wide `process_*` metrics. Calling `GET /metrics` on port `9736` returns `403 Forbidden`. |
+| `GET /healthz` | `<name>-admin:9736` (HTTP, unauthenticated) | `200 OK` (`{"status":"ok",...}`) or `503 Service Unavailable` (`{"status":"unavailable",...}`) | Reports backend health, `snapshot` state, and Sentinel vote details when applicable. Not used for `livenessProbe`. |
+| `GET /readyz` | `<name>-admin:9736` (HTTP, unauthenticated) | `200 OK` (`{"status":"ready",...}`) or `503 Service Unavailable` (`{"status":"not_ready",...}`) | Wired to `readinessProbe` (`initialDelaySeconds: 5`, `periodSeconds: 5`, `timeoutSeconds: 3`, `failureThreshold: 3`). Removes NotReady Pods from the client Service without restarting them. |
+| `GET /livez` | `<name>-admin:9736` (HTTP, unauthenticated, `metrics-proxy` only) | `200 OK` (`{"status":"ok"}`) or `503 Service Unavailable` | Wired to `gateway` `livenessProbe` when `secureMetrics: true`; opens a loopback TCP connection to `zixy` without querying backend health. |
 
 Kubernetes probe wiring:
 
-- `livenessProbe` runs a `tcpSocket` check on port `admin`
-  (`initialDelaySeconds: 15`, `periodSeconds: 20`, `timeoutSeconds: 3`,
-  `failureThreshold: 3`) instead of `/healthz`. A backend outage therefore does
-  not restart all gateway Pods at once.
+- With `secureMetrics: true`, `gateway` `livenessProbe` calls `GET /livez` on
+  `spec.observability.port` (`initialDelaySeconds: 15`, `periodSeconds: 20`,
+  `timeoutSeconds: 3`, `failureThreshold: 3`), which checks `zixy`'s loopback
+  admin socket without consulting `/healthz`. With `secureMetrics: false`,
+  `livenessProbe` runs a `tcpSocket` check on port `admin`. A backend outage
+  therefore never restarts all gateway Pods at once.
 - `GET /readyz` returns `200` only while all of the following hold:
   - The published topology satisfies the routing policy: all slots are covered,
     no primary is down, and under `replica_only` with `error_reply`, every
@@ -79,14 +115,14 @@ unreachable. In multi-site mode, the operator generates `<name>-admin-token`
 (Secret key `token`, never mounted into Pods) and writes only its 64-character
 SHA-256 hex digest to `admin.token_hash`.
 
-<Directive type="warning" title="Restrict pod-network access to the admin port">
-Although `<name>-admin` stays `ClusterIP`, the gateway container binds `::` on
-`spec.observability.port` for kubelet probes and Prometheus. Apply a Kubernetes
+<Directive type="warning" title="Pair secureMetrics with NetworkPolicy">
+Although `secureMetrics: true` enforces HTTPS and Kubernetes RBAC on `/metrics`
+and keeps `<name>-admin` as `ClusterIP`, read-only probe routes remain
+unauthenticated on `spec.observability.port` (`9736`). Apply a Kubernetes
 `NetworkPolicy` selecting `app.kubernetes.io/name: zixy-gateway` and
 `app.kubernetes.io/instance: <name>`. Allow port `6379` from application
-clients, and restrict port `9736` (or your configured `observability.port`) to
-Prometheus scrapers, kubelet probes, and, for multi-site gateways,
-`zixy-operator`.
+clients, port `8443` (`metricsPort`) from Prometheus scrapers, and port `9736`
+(`port`) from kubelet probes and, for multi-site gateways, `zixy-operator`.
 </Directive>
 
 ## Prometheus `ServiceMonitor` and dashboard installation
@@ -107,7 +143,7 @@ operator namespace `POD_NAMESPACE`), both labeled `prometheus: kube-prometheus`:
 
 | Resource | Target selector | Namespace scope | Endpoint settings |
 | --- | --- | --- | --- |
-| `ServiceMonitor/zixy-gateway` | `app.kubernetes.io/name: zixy-gateway`, `app.kubernetes.io/component: admin`, `app.kubernetes.io/managed-by: zixy-operator` | `namespaceSelector.any: true` (all namespaces) | `port: admin`, `path: /metrics`, `interval: 30s`, `scrapeTimeout: 10s`, `honorLabels: true`, relabels `__meta_kubernetes_service_label_app_kubernetes_io_instance` to `gateway` |
+| `ServiceMonitor/zixy-gateway` | `app.kubernetes.io/name: zixy-gateway`, `app.kubernetes.io/component: admin`, `app.kubernetes.io/managed-by: zixy-operator` | `namespaceSelector.any: true` (all namespaces) | Two non-overlapping endpoints (`interval: 30s`, `scrapeTimeout: 10s`, `honorLabels: true`, `gateway` relabel): `port: https` (`scheme: https`, `bearerTokenFile`, `insecureSkipVerify: true`) scrapes `secureMetrics: true` gateways; `port: admin` (HTTP, `keep` filter on `metrics-scheme=http`) scrapes `secureMetrics: false` gateways. |
 | `ServiceMonitor/zixy-operator` | `control-plane: controller-manager`, `app.kubernetes.io/name: zixy-operator` | Only its installation namespace (`SERVICEMONITOR_NAMESPACE`) | `port: https`, `path: /metrics`, `scheme: https`, `interval: 30s`, `scrapeTimeout: 10s`, `honorLabels: true`, `bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token`, `tlsConfig.insecureSkipVerify: true` |
 
 <Directive type="warning" title="Keep SERVICEMONITOR_NAMESPACE aligned with the operator namespace">
@@ -129,17 +165,21 @@ operator's namespace and renames the gateway's namespace to
 `exported_namespace`, breaking alert labels and dashboards.
 </Directive>
 
-### Grant Prometheus access to operator metrics \{#grant-prometheus-access-to-operator-metrics}
+### Grant Prometheus access to metrics \{#grant-prometheus-access-to-operator-metrics}
 
-`--metrics-bind-address` controls the operator metrics listener (binary default
-`0`; set to `:8443` in shipped Deployment manifests on
-`Service/zixy-operator-controller-manager-metrics-service`, port `https`).
-`--metrics-secure` defaults to `true`, enforcing Kubernetes authentication and
-authorization.
+Both `zixy-operator`'s `:8443/metrics` endpoint (`--metrics-secure=true`) and
+each `ZixyGateway`'s `:8443/metrics` endpoint (`spec.observability.secureMetrics:
+true`, default) enforce the exact same Kubernetes `TokenReview` and
+`SubjectAccessReview` check (`get` on non-resource URL `/metrics`).
 
-Installation creates `ClusterRole/zixy-operator-metrics-reader` (`get` on
-non-resource URL `/metrics`) without a binding. If your Prometheus
-`ServiceAccount` cannot already `get` `/metrics`, bind this role to it:
+On Alauda Container Platform 4.5, the platform VictoriaMetrics scraper
+(`cpaas-system/vm-sa`) already holds this permission cluster-wide and scrapes
+both operator and gateway metrics automatically without manual RBAC changes.
+
+For custom Prometheus deployments whose `ServiceAccount` cannot already `get`
+`/metrics`, bind the shipped `ClusterRole/zixy-operator-metrics-reader` role to
+that `ServiceAccount` (one binding covers both `zixy-operator` and every
+`ZixyGateway`):
 
 ```bash
 kubectl apply -f - <<'EOF'
@@ -438,19 +478,32 @@ single-backend mode:
 
 ## Verify monitoring and alerting
 
-1. Query `/readyz`, `/healthz`, and `/metrics` through `<name>-admin`:
+1. Query `/readyz`, `/healthz`, and RBAC-protected `/metrics` through `<name>-admin`:
 
    ```bash
-   kubectl -n <namespace> port-forward svc/<name>-admin 9736:9736
+   kubectl -n <namespace> port-forward svc/<name>-admin 9736:9736 8443:8443
    ```
 
-   In a second terminal:
+   In a second terminal, confirm probes succeed on `9736`, HTTP `/metrics` on
+   `9736` is rejected (`403`), unauthenticated HTTPS `/metrics` on `8443` is
+   rejected (`401`), and an authorized `ServiceAccount` token succeeds (`200`):
 
    ```bash
    curl -s http://127.0.0.1:9736/readyz
    curl -s http://127.0.0.1:9736/healthz
-   curl -s http://127.0.0.1:9736/metrics | grep -E '^zixy_(ready|snapshot_published|active_clients|commands_total)'
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9736/metrics
+   curl -k -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8443/metrics
+
+   TOKEN=$(kubectl -n cpaas-system create token vm-sa --duration=10m)
+   curl -k -s -H "Authorization: Bearer ${TOKEN}" https://127.0.0.1:8443/metrics \
+     | grep -E '^zixy_(ready|snapshot_published|active_clients|commands_total)'
    ```
+
+   Expected status codes: `403` on `http://127.0.0.1:9736/metrics`, `401` on
+   unauthenticated `https://127.0.0.1:8443/metrics`, and metric lines starting
+   with `zixy_ready 1` when presenting an authorized token. For gateways with
+   `spec.observability.secureMetrics: false`, query
+   `http://127.0.0.1:9736/metrics` directly.
 
 2. Verify the `ServiceMonitor`, `PrometheusRule`, and `MonitorDashboard`
    resources for your installation mode.
