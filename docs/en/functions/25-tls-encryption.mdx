@@ -322,6 +322,16 @@ gateway Deployment automatically.
   certificate/private-key pair (`tls.crt` + `tls.key`). Missing or malformed
   Secrets set `SpecAccepted=False` (`CredentialMissing`) while leaving running
   Pods untouched.
+- With admission webhooks enabled (`--enable-webhooks=true`), creating a
+  gateway with a missing or malformed bring-your-own
+  `spec.frontend.tls.secretName` (missing `tls.crt`/`tls.key` or mismatched
+  PEM) or `clientCASecretName` (missing `ca.crt` when `clientAuth` is
+  `Optional` or `Required`) is refused immediately at admission. Gateways using
+  `spec.frontend.tls.certificate` (`cert-manager`) are admitted before the
+  target Secret is issued (an explicit separate `clientCASecretName` is still
+  validated at creation). Updating an existing gateway with a missing or
+  malformed frontend TLS Secret returns an admission warning while running Pods
+  continue serving `<name>-accepted-spec`.
 
 ## Zero-downtime certificate hot reload
 

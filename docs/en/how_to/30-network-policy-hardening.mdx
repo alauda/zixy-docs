@@ -14,7 +14,8 @@ Restrict ingress to each gateway Pod's HTTPS metrics port
 (`spec.observability.metricsPort`, default `8443`) and admin HTTP port
 (`spec.observability.port`, default `9736`) with a Kubernetes `NetworkPolicy`.
 Allow Prometheus on port `8443`, `zixy-operator` and kubelet probes on port
-`9736`, and application clients on port `6379`.
+`9736`, and application clients on port `6379` (and `spec.frontend.tls.port`,
+default `6380`, when frontend TLS is enabled).
 
 ## Why a `NetworkPolicy` is needed
 
@@ -37,7 +38,8 @@ the operator's bearer token verified against `admin.token_hash`.
 - Confirm your cluster Container Network Interface (CNI) enforces Kubernetes
   `NetworkPolicy` resources.
 - Identify the namespaces and Pod labels for:
-  - Application clients allowed to reach port `6379`.
+  - Application clients allowed to reach port `6379` (and port `6380` or custom
+    `spec.frontend.tls.port` when frontend TLS is enabled).
   - Your Prometheus scraper Pods (for example, `cpaas-system`).
   - `zixy-operator` Pods, running in `zixy-system` on Operator Lifecycle
     Manager (OLM) installs or `zixy-operator-system` on Kustomize installs.
@@ -59,7 +61,8 @@ Allow only the required TCP ingress paths:
 
 | Port | Purpose | Allowed sources |
 | --- | --- | --- |
-| `6379` (`redis`) | Client Redis® Serialization Protocol (RESP) traffic | Application Pods (and load balancer or node ingress if `spec.access.serviceType` is `LoadBalancer` or `NodePort`). |
+| `6379` (`redis`) | Client plaintext Redis® Serialization Protocol (RESP) traffic (when `plaintextEnabled: true`) | Application Pods (and load balancer or node ingress if `spec.access.serviceType` is `LoadBalancer` or `NodePort`). |
+| `6380` (`redis-tls`, or custom `spec.frontend.tls.port`) | Client TLS/mTLS RESP traffic (when `spec.frontend.tls.enabled: true`) | Application Pods (and load balancer or node ingress if `spec.access.serviceType` is `LoadBalancer` or `NodePort`). |
 | `8443` (`metrics-https`, or custom `spec.observability.metricsPort`) | HTTPS RBAC-protected `/metrics` (when `secureMetrics: true`, default) | Prometheus or VictoriaMetrics (`vmagent`) scrapers. |
 | `9736` (`admin`, or custom `spec.observability.port`) | `/healthz`, `/readyz`, `/livez`, multi-site `/switch` routes (and HTTP `/metrics` only when `secureMetrics: false`) | Kubelet probes, `zixy-operator` (required for multi-site orchestration), and Prometheus only if `secureMetrics: false`. |
 
@@ -135,7 +138,10 @@ EOF
 The `cpaas-system` rule matches both Prometheus Operator (`prometheus`) and
 Alauda Container Platform VictoriaMetrics (`vmagent`) scrapers. If your
 cluster runs scrapers in another namespace or with different labels, adjust
-that selector to match your scraper Pods.
+that selector to match your scraper Pods. When `spec.frontend.tls.enabled` is
+`true`, add `port: 6380` (or your custom `spec.frontend.tls.port`) to the
+client ingress rule—and remove `port: 6379` if you run in TLS-only mode
+(`plaintextEnabled: false`).
 
 If you run a gateway with `spec.frontend.auth.mode: None`, keep
 `spec.access.serviceType: ClusterIP` and restrict port `6379` strictly to

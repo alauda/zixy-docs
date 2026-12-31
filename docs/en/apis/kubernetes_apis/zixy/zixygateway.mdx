@@ -19,22 +19,22 @@ sites (`spec.sites`).
 
 | Field | Purpose | Constraints |
 | --- | --- | --- |
-| `spec.backend` | Single backend set by `instanceRef` (`Redis` or `Valkey`), or by `mode` (`cluster`, `sentinel`, `standalone`) and `endpoints`. Optional `credential` defaults to the referenced instance's Secret; `topologyRefreshInterval` defaults to `30s`. | Mutually exclusive with `spec.sites`. `mode: sentinel` with `endpoints` requires `masterName`. |
+| `spec.backend` | Single backend set by `instanceRef` (`Redis` or `Valkey`), or by `mode` (`cluster`, `sentinel`, `standalone`) and `endpoints`. Optional `credential` defaults to the referenced instance's Secret; optional `tls` (auto-derived for TLS-enabled `instanceRef`, explicit for `endpoints` or overrides) configures data-node and Sentinel TLS/mTLS; `topologyRefreshInterval` defaults to `30s`. | Mutually exclusive with `spec.sites`. `mode: sentinel` with `endpoints` requires `masterName`. |
 | `spec.sites` | List of 2 to 16 independent backend sites (`name`, unique `priority >= 1`, optional `serviceID` `0..15`, optional `maintenance`, `backend`). | Mutually exclusive with `spec.backend`; requires `spec.switchover`. With `orchestration: Operator`, every site must be Cache E1 running Redis® server 7.2 with active-redis. `Valkey` sites require `orchestration: None`. |
 | `spec.switchover` | Multi-site `orchestration` (`Operator` default, or `None` with `staticOwner`), `mode` (`Manual` default or `Auto`), `suspend`, `architecture`, `activeRedisMeshRef`, `failback`, `auto`, `timeouts`, `holdLimits`, `health`, and live-pushed `policy`. Also sets `connectionCheckInterval` (`10s`), `departedNodeGrace` (`30s`), `warmFallbackConnections` (`1`), and `policyRolloutTimeout` (`30s`). | Required with `spec.sites` (`switchover: {}` uses defaults); forbidden with `spec.backend`. Requires `timeouts.drain + timeouts.gate + timeouts.readBarrier < timeouts.hold <= timeouts.maxPrepare`. `mode: Auto` requires `orchestration: Operator` (enforced on create and update), `ActiveActive` sites, and `--enable-auto-failover=true` (default `false`). Otherwise, webhooks refuse creation and existing gateways stay at `effectiveMode: Manual`. |
-| `spec.frontend` | Client listener authentication (`auth.mode`: `Backend` default, `Password`, `None`), `maxClients` (default `10000`), and `clientIdleTimeout` (default `300s`). | `auth.credential` is required if and only if `auth.mode` is `Password`. |
+| `spec.frontend` | Client listener authentication (`auth.mode`: `Backend` default, `Password`, `None`), optional client TLS/mTLS (`tls`: dual-port `6379` + `6380` by default, `plaintextEnabled` default `true`, `secretName`, `certificate` for `cert-manager`, `clientAuth` default `None`, `clientCASecretName`, `minVersion` default `"1.2"`, `handshakeTimeout` default `10s`), `maxClients` (default `10000`), and `clientIdleTimeout` (default `300s`). | `auth.credential` is required if and only if `auth.mode` is `Password`. When `tls.enabled` is `true`, `secretName` or `certificate` is required; `tls.port` must differ from `6379` when `plaintextEnabled: true`, from `observability.port`, and from `observability.metricsPort` when `secureMetrics: true`. |
 | `spec.routing` | Read routing policy (`readFrom` default `primary_only`, `replicaSelector` default `score_based`, `maxReplicaLag` default `0s`, `onNoReplica` default `fallback_primary`). | Policy-based selection rather than percentage split. |
 | `spec.pool` | Backend connection placement (`mode` default `pooled_shared`, `connectTimeout` default `5s`, `idleEvictAfter` default `60s`). | `per_client` is the rollback alias of `pooled_dedicated`. |
-| `spec.observability` | Admin HTTP port (`port` default `9736`), RBAC-protected HTTPS metrics sidecar (`secureMetrics` default `true`, `metricsPort` default `8443`), and optional per-gateway `serviceMonitor` (default `false`). | `port` and `metricsPort` cannot be `6379`. When `secureMetrics` is `true`, `metricsPort` must differ from `port`. Per-gateway `ServiceMonitor` is skipped when the operator's cluster-wide `ServiceMonitor` is active. |
+| `spec.observability` | Admin HTTP port (`port` default `9736`), RBAC-protected HTTPS metrics sidecar (`secureMetrics` default `true`, `metricsPort` default `8443`), and optional per-gateway `serviceMonitor` (default `false`). | `port` and `metricsPort` cannot be `6379` and cannot collide with `frontend.tls.port`. When `secureMetrics` is `true`, `metricsPort` must differ from `port`. Per-gateway `ServiceMonitor` is skipped when the operator's cluster-wide `ServiceMonitor` is active. |
 | `spec.replicas` | Gateway Pod replica count (default `2`, minimum `1`). | At least `2` is recommended because `zixy` does not drain in-flight requests on `SIGTERM`. |
 | `spec.resources` | Gateway container CPU and memory requests and limits (defaults: requests `500m`/`512Mi`, limits `1`/`1Gi`). | When set, `limits.memory` must be at least `480Mi`. Defaults apply only when `resources` is omitted entirely. The CPU limit sets the worker count automatically. |
-| `spec.access` | Client Service configuration (`serviceType` default `ClusterIP`, optional `nodePort`, `annotations`). | Admin Service `<name>-admin` always stays `ClusterIP`. |
+| `spec.access` | Client Service configuration (`serviceType` default `ClusterIP`, optional `nodePort`, optional `tlsNodePort` for `frontend.tls`, `annotations`). | Admin Service `<name>-admin` always stays `ClusterIP`. `nodePort` and `tlsNodePort` apply only when `serviceType` is `NodePort`. |
 | `spec.image` | Optional `zixy` image override. | Defaults to the operator's `DEFAULT_GATEWAY_IMAGE`. |
 | `spec.imagePullPolicy` | Pull policy (`Always`, `IfNotPresent`, `Never`). | Unset defaults to `IfNotPresent` at Pod build time. |
 | `spec.imagePullSecrets` | Registry pull Secrets for gateway Pods. | Standard Kubernetes `LocalObjectReference` list. |
 | `spec.podAnnotations` | Extra annotations added to gateway Pods. | Cannot override `gateway.middleware.alauda.io/config-checksum` or `gateway.middleware.alauda.io/credential-checksum`. |
 | `spec.affinity` | Pod scheduling affinity override. | Defaults to preferred pod anti-affinity across nodes (`kubernetes.io/hostname`). |
-| `spec.securityContext` | Pod security context override. | Defaults pin `runAsNonRoot: true`, UID/GID/FSGroup `65532`, and `RuntimeDefault` seccomp so init and gateway containers share tmpfs files. |
+| `spec.securityContext` | Pod security context override. | Defaults pin `runAsNonRoot: true`, UID/GID/FSGroup `65532`, and `RuntimeDefault` seccomp so init and gateway containers share tmpfs files. CRD validation rejects `runAsNonRoot: false` and `runAsUser <= 0`. |
 | `spec.tolerations` | Pod tolerations. | Standard Kubernetes toleration semantics. |
 | `spec.nodeSelector` | Pod node selector. | Standard Kubernetes node selector semantics. |
 
@@ -47,8 +47,168 @@ sites (`spec.sites`).
 | `status.observedGeneration` | Latest `metadata.generation` processed by reconciliation. |
 | `status.acceptedGeneration` | Latest `metadata.generation` accepted into `<name>-accepted-spec` (excluding `sites`). |
 | `status.conditions` | Conditions including `BackendResolved`, `Available`, `SpecAccepted`, `ClientAuthDisabled`, plus multi-site conditions `SitesAccepted`, `SitesInSync`, `SwitchInProgress`, `FailbackReady`, `RecommendationsDiverge`, `SwitchStuck`, and `UnknownWriter`. |
-| `status.backend` | Resolved single-backend `instance` reference (when `instanceRef` is used), engine, version, topology mode, endpoints, and Sentinel master name. Omitted in multi-site mode. |
+| `status.backend` | Resolved single-backend `instance` reference (when `instanceRef` is used), engine, version, topology mode, endpoints, Sentinel master name, and resolved `tls` (`data` and optional `sentinel` Secret name, `verifyMode`, `serverName`, and `minVersion`, never certificate bytes). Omitted in multi-site mode. |
 | `status.sites` | Working copy of each site (`phase`: `Pending`, `Active`, `Removing`; `message`; `priority`; settled `serviceID`; `maintenance`; resolved backend), plus observed `health`, `capability`, `upstreams`, `integrityAlarm`, `routingReady`, and `meshPhase`. |
 | `status.switchover` | Authoritative compare-and-swap (CAS) decision record and live switchover state. Tracks `owner`, `generation`, `phase`, `architecture`, `effectiveMode`, `effectiveModeReason`, `attempt`, `acceptedOperation`, `siteRemoval`, `episode`, `failback`, `pendingQuorum`, `watermark`, `lastPrecheck`, `lastSwitch`, `history`, `unknownWriters`, `replicas`, `policyVersion`, and `policyHash`. |
+
+## Example manifests
+
+<Tabs>
+  <Tab label="Managed instanceRef">
+
+Minimal gateway fronting a same-namespace Cache E1 (`Redis`) or Cache E2
+(`Valkey`) instance. Backend topology, credentials, and backend TLS (if enabled
+on the target instance) are derived automatically:
+
+```yaml
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: app-cache
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-redis
+  replicas: 2
+```
+
+  </Tab>
+  <Tab label="Dual-port TLS + backend mTLS">
+
+Frontend serves plaintext (`6379`) and one-way TLS (`6380`, `clientAuth: None`)
+simultaneously while connecting over verified TLS/mTLS to cross-cluster
+`endpoints`:
+
+```yaml
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: dual-tls-gw
+  namespace: default
+spec:
+  backend:
+    mode: cluster
+    endpoints:
+      - 10.20.30.40:6379
+      - 10.20.30.41:6379
+    credential:
+      secretName: remote-backend-auth
+    tls:
+      enabled: true
+      secretName: remote-backend-tls
+      verifyMode: VerifyFull
+      serverName: remote-cluster.prod
+      minVersion: "1.2"
+  frontend:
+    auth:
+      mode: Backend
+    tls:
+      enabled: true
+      port: 6380
+      plaintextEnabled: true
+      secretName: dual-tls-server
+      clientAuth: None
+      minVersion: "1.2"
+  replicas: 2
+```
+
+  </Tab>
+  <Tab label="TLS-only mTLS + cert-manager">
+
+Disables plaintext (`plaintextEnabled: false`), enforces TLS 1.3 mTLS against a
+dedicated client CA Secret, automates server certificates with `cert-manager`,
+and exposes the TLS port via `NodePort`:
+
+```yaml
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: strict-mtls-gw
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Valkey
+      name: my-tls-valkey
+  frontend:
+    tls:
+      enabled: true
+      port: 6380
+      plaintextEnabled: false
+      clientAuth: Required
+      clientCASecretName: app-client-ca
+      minVersion: "1.3"
+      handshakeTimeout: 10s
+      certificate:
+        issuerRef:
+          name: corp-ca-issuer
+          kind: ClusterIssuer
+        duration: 720h
+        renewBefore: 360h
+        dnsNames:
+          - cache.example.com
+  access:
+    serviceType: NodePort
+    tlsNodePort: 31380
+  observability:
+    secureMetrics: true
+    metricsPort: 8443
+    port: 9736
+  replicas: 2
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "512Mi"
+    limits:
+      cpu: "2"
+      memory: "1Gi"
+```
+
+  </Tab>
+  <Tab label="Multi-site DR (ActiveActive)">
+
+Two-site gateway fronting a local Cache E1 `Redis` instance and a remote
+TLS-enabled Cache E1 site, with manual switchover (default):
+
+```yaml
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: orders-dr-gw
+  namespace: default
+spec:
+  replicas: 3
+  sites:
+    - name: dc-a
+      priority: 100
+      backend:
+        instanceRef:
+          kind: Redis
+          name: redis-a
+    - name: dc-b
+      priority: 50
+      backend:
+        mode: cluster
+        endpoints:
+          - cluster-0.dc-b.example:6379
+        tls:
+          enabled: true
+          secretName: dc-b-backend-tls
+          verifyMode: VerifyFull
+          serverName: redis-b.prod
+  switchover:
+    mode: Manual
+    timeouts:
+      drain: 5s
+      gate: 8s
+      readBarrier: 4s
+      hold: 20s
+      maxPrepare: 60s
+```
+
+  </Tab>
+</Tabs>
 
 <K8sCrd name="zixygateways.gateway.middleware.alauda.io" />

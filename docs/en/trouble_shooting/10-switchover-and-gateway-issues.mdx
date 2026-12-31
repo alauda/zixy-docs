@@ -49,7 +49,7 @@ kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover}{"\n"}'
 | Condition type | Healthy state | Unhealthy or active reasons | Where to look |
 | --- | :---: | --- | --- |
 | `Available` | `True` (`Ready`) | `Creating`, `Failed` (`RolloutInProgress` while `True` during rollout) | Check Deployment replicas, ReplicaSet/Pod events, `SpecAccepted`, and `BackendResolved`. |
-| `BackendResolved` | `True` (`BackendResolved`) | `BackendUnresolved` | Missing `Redis`/`Valkey`, invalid endpoint syntax, unsupported TLS/Sentinel setting, or missing custom resource definition (CRD) at operator startup. |
+| `BackendResolved` | `True` (`BackendResolved`) | `BackendUnresolved` | Missing `Redis`/`Valkey`, invalid endpoint syntax, unsupported Sentinel setting, or missing custom resource definition (CRD) at operator startup. |
 | `SpecAccepted` | `True` (`Accepted`) | `InvalidSpec`, `BackendUnresolved`, `CredentialMissing`, `RenderFailed`, `RejectedByAPIServer`, `ReconcileFailed`, or `Unknown` (`NotYetApplied`) | See [`SpecAccepted=False`](#specacceptedfalse). |
 | `ClientAuthDisabled` | `False` (`ClientPasswordRequired`) | `True`: `AuthModeNone`, `BackendHasNoPassword`, `RolloutInProgress`, `PodsWithoutClientPassword` | Clients can connect without a password intentionally or while old Pods finish rolling out. |
 | `SitesAccepted` | `True` (`Accepted`) | `False`: `ActiveRedisDisabled`, `MixedArchitecture`, `ServiceIDConflict`, `ServiceIDMismatch`, `ServiceIDUnknown`, `ArchitectureMismatch`; `Unknown`: `ArchitectureUnknown` | See [`SitesAccepted` is `False` or `Unknown`](#sitesaccepted-is-false-or-unknown). |
@@ -113,8 +113,8 @@ still apply immediately from the current spec: `switchover.suspend: true`,
 | `SpecAccepted` reason | Cause | Fix |
 | --- | --- | --- |
 | `InvalidSpec` | Operator spec check failed: `limits.memory < 480Mi` (`zixy` needs `>= 192Mi` at 40% of cgroup limit), bad `switchover.policy` rule/hysteresis/`slowThreshold`/`siteDownPrimaryFraction`, missing `spec.image` when `DEFAULT_GATEWAY_IMAGE` is unset, or invalid timeouts. | Fix the field named in the condition message. Keep `limits.memory >= 480Mi`, `slowThreshold` a power of two in `[1ms, 32768ms]`, and `drain + gate + readBarrier < hold <= maxPrepare`. |
-| `BackendUnresolved` | Single-backend gateway could not resolve `spec.backend`: missing `Redis`/`Valkey`, invalid endpoints, unsupported TLS/Sentinel setting, or missing CRD at operator startup. | Read the `BackendResolved` message, fix `spec.backend` or the referenced instance, and wait for reconciliation. |
-| `CredentialMissing` | Referenced Secret is missing in the gateway namespace, lacks the requested `key` (default `password`), or has an empty password. | Create or fix the Secret named in `status.message` or the `SpecAccepted` message. |
+| `BackendUnresolved` | Single-backend gateway could not resolve `spec.backend`: missing `Redis`/`Valkey`, invalid endpoints, unsupported Sentinel setting, or missing CRD at operator startup. | Read the `BackendResolved` message, fix `spec.backend` or the referenced instance, and wait for reconciliation. |
+| `CredentialMissing` | Referenced password or TLS Secret is missing in the gateway namespace, lacks the requested key (`password`, `ca.crt`, `tls.crt`, or `tls.key`), has an empty password, or contains invalid/mismatched PEM data. | Create or fix the Secret named in `status.message` or the `SpecAccepted` message. |
 | `RenderFailed` | The config renderer rejected a field or field combination. | Read the field named in the `SpecAccepted` message and fix it in `spec`. |
 | `RejectedByAPIServer` | Server-side dry run or write of managed Services, ConfigMap, or Deployment failed, such as a bad `NodePort` or an object-count `ResourceQuota`. Compute `ResourceQuota` or `LimitRange` errors leave the gateway `Creating` with ReplicaSet events instead. | Fix the reported Service or Deployment field in `spec`, or raise the object-count `ResourceQuota`. Rejected child sets are cached for 1 minute before automatic retry, so quota fixes need no `spec` edit. |
 | `ReconcileFailed` | A Kubernetes API server request failed while reading or writing managed resources or `<name>-accepted-spec`. Editing `spec` does not clear this. | Check API server health and conflicting writers modifying managed resources; the operator retries automatically. |
@@ -410,6 +410,7 @@ Common webhook errors and fixes:
 | `Auto is not available, automatic failover is not open in this installation (auto_failover_not_open): write Manual` | Creating a gateway with `switchover.mode: Auto` or `failback.mode: Auto` while `--enable-auto-failover=false`. Use `Manual`, or enable `--enable-auto-failover=true` in controlled test environments. |
 | `no answer from <endpoints> within <duration>` | `zixy-operator` could not reach the listed endpoints within the probe timeout (`10s` on create, `3s` on update). Check addresses, credentials, NetworkPolicies, and direct reachability from the `zixy-operator` Pod. |
 | Non-7.2 Redis server version, missing active-redis, mixed `mesh`/`peerof`, conflicting/changed `serviceID`, or overlapping endpoints | Site check failed at admission. See [`SitesAccepted` is `False` or `Unknown`](#sitesaccepted-is-false-or-unknown) and [Manage site topology changes](../functions/95-multi-site-dr/40-site-lifecycle.mdx). |
+| `spec.frontend.tls.secretName` or `clientCASecretName` missing/invalid at creation | Missing or malformed bring-your-own frontend TLS Secret (`tls.crt` + `tls.key`) or mTLS client CA Secret (`ca.crt`) is refused immediately on `CREATE` (on `UPDATE`, the webhook warns and running Pods keep `<name>-accepted-spec`). Gateways using `spec.frontend.tls.certificate` (`cert-manager`) are admitted before `cert-manager` issues `secretName`. |
 | Name rejected at creation | `metadata.name` must be a valid DNS-1035 label of at most **57 characters** so `<name>-admin` fits within 63 characters. |
 | `not dialled in time, too many sites are being checked at once` | Concurrent webhook probe slots (`64` global, `16` per namespace, `8` per request) are saturated. Retry once in-flight probes finish. |
 | `failed calling webhook` after switching to a webhook-less install | A leftover `MutatingWebhookConfiguration` remains in the cluster. Delete it with the command below. |
@@ -424,13 +425,19 @@ kubectl delete mutatingwebhookconfiguration \
 
 ## Direct Pod admin and state diagnostics \{#direct-pod-admin-and-state-diagnostics}
 
-Each gateway Pod listens on `spec.observability.port` (default `9736`, bound on
-`::`):
+Each gateway Pod exposes `spec.observability.port` (default `9736`, bound on
+`::`) and, when `spec.observability.secureMetrics` is `true` (default),
+`spec.observability.metricsPort` (default `8443`, served by `metrics-proxy`):
 
-- Unauthenticated routes: `GET /readyz`, `GET /healthz`, `GET /metrics`.
-- Authenticated multi-site routes (`Authorization: Bearer <token>` from
-  `<name>-admin-token` Secret, key `token`): `GET /switch`, `GET /sites`,
-  `GET /policy`, `GET /recommendations`.
+- Unauthenticated probe routes on port `9736`: `GET /readyz`, `GET /healthz`,
+  `GET /livez` (`GET /metrics` on port `9736` returns `403 Forbidden` unless
+  `spec.observability.secureMetrics: false`).
+- RBAC-protected metrics route on port `8443` (HTTPS): `GET /metrics` (requires
+  a Kubernetes bearer token authorized for `get` on non-resource URL
+  `/metrics`).
+- Authenticated multi-site routes on port `9736` (`Authorization: Bearer
+  <token>` from `<name>-admin-token` Secret, key `token`): `GET /switch`,
+  `GET /sites`, `GET /policy`, `GET /recommendations`, and `POST /tls/reload`.
 
 <Directive type="warning" title="Protect the admin bearer token">
   `<name>-admin-token` grants write access to `POST /switch` and can alter

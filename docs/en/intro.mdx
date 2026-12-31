@@ -41,11 +41,12 @@ and Kubernetes API automation.
 
 ## What Alauda Data Services Cache Proxy does
 
-A `ZixyGateway` exposes one Kubernetes Service (`<name>:6379`) that behaves
-like a standalone RESP server. Behind that Service, the backend can be a
-sharded cluster, a Sentinel-managed primary-replica group, or a standalone
-server. `zixy` handles slot routing, `MOVED` and `ASK` redirections, replica
-read routing, connection pooling, and Sentinel failover tracking.
+A `ZixyGateway` exposes one Kubernetes Service (`<name>:6379`, plus optional
+TLS port `<name>:6380`) that behaves like a standalone RESP server. Behind that
+Service, the backend can be a sharded cluster, a Sentinel-managed
+primary-replica group, or a standalone server. `zixy` handles slot routing,
+`MOVED` and `ASK` redirections, replica read routing, connection pooling, and
+Sentinel failover tracking.
 
 A `ZixyGateway` can also front 2 to 16 independent backend sites. In steady
 state, traffic goes to a single **owner** site. During a failover, a Pod that
@@ -98,9 +99,10 @@ with Valkey server `7.2`, `8.1`, or `9.1`. See the full version compatibility
 table in [Install](./installation.mdx).
 
 Third-party or self-managed Redis server, Valkey server, and generic RESP
-deployments are outside the support scope. Backends with TLS enabled, a
-Sentinel password, or external Sentinels referenced through `instanceRef` are
-refused. See [Current Limitations](./limitations.mdx).
+deployments are outside the support scope. Backends with a Sentinel password or
+external Sentinels referenced through `instanceRef` are refused. TLS-enabled
+Cache E1 and Cache E2 backends are supported (auto-derived via `instanceRef` or
+configured via `spec.backend.tls`). See [Current Limitations](./limitations.mdx).
 
 With `instanceRef`, `zixy-operator` reads the backend specification and
 password Secret in read-only mode. It derives stable Kubernetes Service DNS
@@ -124,15 +126,22 @@ mutates backend `Redis`, `ActiveRedisMesh`, `Valkey`, or `User` objects.
   from the backend identity. Passwords never enter ConfigMaps or environment
   variables. At startup, an init container merges mounted Secrets into tmpfs,
   and a `credential-checksum` annotation rolls Pods on rotation.
+- Encrypts client and backend traffic with TLS 1.2/1.3 and optional mTLS
+  (`spec.frontend.tls` and `spec.backend.tls`). Frontend TLS runs dual-port
+  (`6379` plaintext + `6380` TLS, `clientAuth: None`) by default or TLS-only,
+  supports `cert-manager` automation, auto-derives TLS from Cache E1/E2
+  `instanceRef` targets, and hot-reloads rotated Secrets every 5 seconds with
+  zero Pod restarts.
 - Coordinates planned switchovers (write hold, drain, replication convergence
   check, and read barrier before commit) and emergency failovers across 2 to 16
   sites. Under `orchestration: Operator`, policy updates push live without Pod
   restarts.
 - Ships images for `amd64` and `arm64`, binding dual-stack `::` (falling back
   to `0.0.0.0` on IPv4-only kernels) to serve IPv4, IPv6, and dual-stack Pods.
-- Exposes `/metrics`, `/healthz`, and `/readyz` on a separate `ClusterIP` admin
-  Service (`<name>-admin`, default port `9736`), with operator-managed
-  `ServiceMonitor`s, `PrometheusRule`, and dashboards.
+- Exposes RBAC-protected HTTPS `/metrics` on port `8443` (`secureMetrics: true`
+  by default) and `/healthz` / `/readyz` / control routes on port `9736` via a
+  separate `ClusterIP` admin Service (`<name>-admin`), with operator-managed
+  `ServiceMonitor`, `PrometheusRule`, and dashboards.
 
 ## Common use cases
 

@@ -32,8 +32,8 @@ pairs switch manually only, and `Failover` does not drain in-flight writes. See
 | Declarative API | `ZixyGateway`, `ZixyGatewayOperation` | Declares single-backend or multi-site config, authentication, routing, pooling, access, switchover policy, and manual switchover requests. |
 | Admission control | Three mutating webhooks (`zixy-operator`) | Validates new gateways strictly (name length, memory floor, Secrets, backend reachability, and site replication) and fills `sites[].serviceID` and `switchover.architecture`. Keeps updates lenient for emergency edits, and checks operations without dialling sites. |
 | Reconciler & Orchestrator | `ZixyGatewayReconciler`, `OperationReconciler`, `orchestrator.Engine` | Resolves backends in read-only mode, plans site membership, renders credential-free config, and manages child objects. Persists the compare-and-swap (CAS) decision record in `status.switchover`, drives switchovers over `POST /switch`, and deletes finished operations after `--operation-ttl`. |
-| Kubernetes workload | Deployment `<name>`, Services `<name>` and `<name>-admin`, ConfigMaps `<name>-config`, `<name>-accepted-spec`, `<name>-startup-intent` (multi-site), Secret `<name>-admin-token` (multi-site), ServiceAccount `<name>` and ClusterRoleBinding `zixy-gateway-metrics-auth-<uid>` when `secureMetrics` is `true`, PodDisruptionBudget (PDB) `<name>` when `replicas > 1`, optional `ServiceMonitor` | Runs `zixy` Pods with rolling updates (`maxUnavailable: 0`, `maxSurge: 1`), preferred cross-node pod anti-affinity, isolated credential mounts, and RBAC-enforced HTTPS metrics. |
-| Data plane | `gateway` container (`zixy`), `render-config` init container, and `metrics-proxy` sidecar (default when `secureMetrics: true`) | Renders credentials into tmpfs at Pod startup and terminates client Redis® Serialization Protocol (RESP) traffic on port `6379`. Routes commands to primaries or replicas, enforces switch gates and generation floors, and serves RBAC-protected HTTPS `/metrics` on `spec.observability.metricsPort` (default `8443`) plus probes and control routes on `spec.observability.port` (default `9736`). |
+| Kubernetes workload | Deployment `<name>`, Services `<name>` and `<name>-admin`, ConfigMaps `<name>-config`, `<name>-accepted-spec`, `<name>-startup-intent` (multi-site), Secret `<name>-admin-token` (multi-site), ServiceAccount `<name>` and ClusterRoleBinding `zixy-gateway-metrics-auth-<uid>` when `secureMetrics` is `true`, PodDisruptionBudget (PDB) `<name>` when `replicas > 1`, optional `cert-manager` `Certificate` `<name>-frontend-tls`, optional `ServiceMonitor` | Runs `zixy` Pods with rolling updates (`maxUnavailable: 0`, `maxSurge: 1`), preferred cross-node pod anti-affinity, isolated credential and TLS Secret mounts, and RBAC-enforced HTTPS metrics. |
+| Data plane | `gateway` container (`zixy`), `render-config` init container, and `metrics-proxy` sidecar (default when `secureMetrics: true`) | Renders credentials into tmpfs at Pod startup and terminates client Redis® Serialization Protocol (RESP) traffic on plaintext port `6379` and optional TLS/mTLS port `spec.frontend.tls.port` (default `6380`). Routes commands over plaintext or TLS/mTLS to primaries or replicas, hot-reloads rotated TLS Secrets every 5 seconds with zero Pod restarts, enforces switch gates and generation floors, and serves RBAC-protected HTTPS `/metrics` on `spec.observability.metricsPort` (default `8443`) plus probes and control routes on `spec.observability.port` (default `9736`). |
 
 ### Reconcile turn and last-accepted spec
 
@@ -73,9 +73,10 @@ still take effect from the current spec even when `SpecAccepted` is `False`:
 
 ## Topology hiding and networking
 
-Clients connect to the client Service `<name>` on TCP port `6379` (`ClusterIP`
-by default, or `NodePort` / `LoadBalancer` through `spec.access`). Inside each
-gateway Pod, `zixy` hides the backend topology:
+Clients connect to the client Service `<name>` on plaintext TCP port `6379`
+and/or optional TLS/mTLS port `spec.frontend.tls.port` (default `6380`,
+`ClusterIP` by default, or `NodePort` / `LoadBalancer` through `spec.access`).
+Inside each gateway Pod, `zixy` hides the backend topology:
 
 | Backend mode | Routing behavior |
 | --- | --- |
@@ -188,12 +189,19 @@ independent rollout annotations:
 - `gateway.middleware.alauda.io/config-checksum`: truncated 32-character
   SHA-256 digest of `config.json`.
 - `gateway.middleware.alauda.io/credential-checksum`: truncated 32-character
-  SHA-256 digest of the name, key, and value of each mounted Secret entry
-  (other keys in the same Secret are ignored). Rotating a password changes
+  SHA-256 digest of the name, key, and value of each mounted password Secret
+  entry (other keys in the same Secret are ignored). Rotating a password changes
   `credential-checksum` and rolls Pods while `config-checksum` stays unchanged.
 
-See [Configure authentication](./functions/20-authentication.mdx) for the full
-authentication matrix and rotation workflow.
+TLS Secrets (`spec.frontend.tls`, `spec.backend.tls`, and auto-derived
+`<instance>-tls` Secrets) are mounted read-only as directory volumes (mode
+`0400`, never `subPath`) under `/etc/gateway/tls/<secret-name>/` inside the
+`gateway` container only—neither `render-config` nor `metrics-proxy` mounts
+them. Because TLS PEM bytes are intentionally excluded from
+`credential-checksum`, in-place certificate rotations update via kubelet's
+symlink swap and `zixy`'s 5-second `stat(2)` watcher reloads OpenSSL contexts
+with zero Pod restarts. See [Configure authentication](./functions/20-authentication.mdx)
+and [Configure TLS encryption and mTLS](./functions/25-tls-encryption.mdx).
 
 ## Single-backend vs multi-site architecture
 

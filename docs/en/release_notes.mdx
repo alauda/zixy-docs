@@ -49,27 +49,41 @@ remain authoritative for exact builds.
   with memory-backed tmpfs credential rendering (`render-config` init
   container) and independent `config-checksum` and `credential-checksum`
   rollouts.
+- End-to-end TLS 1.2/1.3 and optional mTLS on both frontend
+  (`spec.frontend.tls`: dual-port `6379` + `6380` default or TLS-only,
+  `clientAuth: None` default, optional `cert-manager` `Certificate`) and
+  backend (`spec.backend.tls` or automatic derivation from TLS-enabled Cache
+  E1/E2 `instanceRef` targets), with zero-downtime 5-second certificate hot
+  reload.
 - Multi-site traffic ownership and switchover across 2 to 16 Cache E1 sites
   (`ActiveActive` mesh and `HotStandby` peerof), coordinated through a
   compare-and-swap (CAS) decision record in `status.switchover` and auditable
   `ZixyGatewayOperation` resources.
 - Static multi-site routing (`orchestration: None` with fixed `staticOwner`)
   for any supported Cache E1 or Cache E2 topology.
-- Dual-stack IPv4 and IPv6 listeners, `amd64` and `arm64` images, and a
-  separate `ClusterIP` admin Service (`<name>-admin`, default port `9736`) with
-  operator-managed `ServiceMonitor`, `PrometheusRule`, and `MonitorDashboard`
-  resources.
+- Dual-stack IPv4 and IPv6 listeners, `amd64` and `arm64` images, non-root Pod
+  security defaults (`runAsNonRoot: true`, UID/GID `65532`), and a separate
+  `ClusterIP` admin Service (`<name>-admin`) serving RBAC-protected HTTPS
+  `/metrics` (`8443`, default) and probes/control (`9736`), paired with
+  operator-managed `ServiceMonitor`, 20-alert `PrometheusRule` (including TLS
+  certificate expiry, handshake error, and reload alerts), and
+  `MonitorDashboard` resources.
 
 ### API and operational defaults
 
 - Two namespaced custom resource definitions (CRDs) live in
   `gateway.middleware.alauda.io/v1alpha1`: `ZixyGateway` (short name `zgw`) and
   `ZixyGatewayOperation` (short name `zgwop`).
-- `spec.frontend.auth.mode` defaults to `Backend`.
+- `spec.frontend.auth.mode` defaults to `Backend`. When `spec.frontend.tls` is
+  enabled, `plaintextEnabled` defaults to `true`, `port` defaults to `6380`,
+  `clientAuth` defaults to `None`, and `minVersion` defaults to `"1.2"`.
+- `spec.observability.secureMetrics` defaults to `true` (`metricsPort: 8443`).
 - `spec.replicas` defaults to `2`, and the operator maintains a
   PodDisruptionBudget (PDB) whenever `spec.replicas > 1`.
 - `spec.resources.limits.memory` requires at least `480Mi` (default `1Gi`), and
   worker threads derive automatically from `spec.resources.limits.cpu`.
+- `spec.securityContext` enforces non-root execution (`runAsNonRoot: false` and
+  `runAsUser <= 0` are rejected by CRD validation).
 - Operator installation supports both the Alauda Container Platform Web Console
   (`Marketplace` > `OperatorHub`) and the CLI. All gateway and switchover
   operations are CLI-based.
@@ -90,9 +104,9 @@ remain authoritative for exact builds.
   `auto_failback_unsupported`. Automatic failback requires an `active-redis`
   build carrying ECO-1119 fields (planned for unreleased `v5.1.2` and `v5.2.0`)
   and at least 2 operator replicas.
-- `HotStandby` (`peerof`) pairs switch manually only. Client and backend TLS,
-  Sentinel authentication, Pub/Sub, `WATCH`, `WAIT`, `MONITOR`, Cluster `SCAN`,
-  and multi-node `KEYS` are unsupported. See
+- `HotStandby` (`peerof`) pairs switch manually only. Sentinel password
+  authentication, Pub/Sub, `WATCH`, `WAIT`, `MONITOR`, Cluster `SCAN`, and
+  multi-node `KEYS` are unsupported. See
   [Current Limitations](./limitations.mdx).
 - Breaking changes across pre-GA alpha builds have no CRD conversion webhook
   and no in-place downgrade path. See [Upgrade](./upgrade.mdx).

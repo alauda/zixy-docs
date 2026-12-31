@@ -86,7 +86,7 @@
 <text x="1436" y="390" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" fill="#55637A" text-anchor="start">Conditions, Events, Intent</text>
 <rect x="40" y="486" width="1680" height="336" rx="16" fill="#F7FAFD" stroke="#D8E3F0" stroke-width="1.6"/>
 <text x="62" y="518" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#16243C" text-anchor="start">Data Plane · Workload Namespace (&lt;namespace&gt;)</text>
-<text x="62" y="540" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">Presents a single standalone-looking RESP endpoint (&lt;name&gt;:6379) while isolating admin &amp; metrics on a ClusterIP-only Service</text>
+<text x="62" y="540" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">Presents a single standalone-looking RESP endpoint (&lt;name&gt;:6379 / opt. TLS :6380) while isolating admin &amp; metrics on a ClusterIP-only Service</text>
 <rect x="1413" y="500" width="289" height="26" rx="13.0" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
 <text x="1557.5" y="517.55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#2563EB" text-anchor="middle">Deployment &lt;name&gt; (replicas &gt;= 2)</text>
 <rect x="66" y="558" width="250" height="126" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
@@ -101,7 +101,7 @@
 <text x="412" y="589" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Client Service</text>
 <rect x="577" y="570" width="57" height="23" rx="11.5" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
 <text x="605.5" y="585.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">:6379</text>
-<text x="382" y="613" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Service &lt;name&gt; · TCP 6379</text>
+<text x="382" y="613" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Service &lt;name&gt; · :6379 / :6380 TLS</text>
 <text x="382" y="633" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">ClusterIP (default),</text>
 <text x="382" y="653" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">NodePort, or LoadBalancer</text>
 <text x="382" y="673" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Never exposes admin port</text>
@@ -116,8 +116,8 @@
 <rect x="915" y="626" width="57" height="23" rx="11.5" fill="#E9F8F4" stroke="#0E7C6B" stroke-width="1.2"/>
 <text x="943.5" y="641.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B" text-anchor="middle">Ready</text>
 <text x="734" y="669" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Init: render-config -&gt; tmpfs</text>
-<text x="734" y="689" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">RESP :6379 (dual-stack ::)</text>
-<text x="734" y="709" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Admin :9736 (SHA-256 token_hash)</text>
+<text x="734" y="689" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">RESP :6379 + opt. TLS/mTLS :6380</text>
+<text x="734" y="709" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">metrics-proxy :8443 | Admin :9736</text>
 <text x="734" y="729" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Slot / Sentinel / Replica router</text>
 <text x="734" y="749" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Disk: /var/run/zixy/generation-floor</text>
 <rect x="1004" y="614" width="266" height="172" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
@@ -126,8 +126,8 @@
 <rect x="1201" y="626" width="57" height="23" rx="11.5" fill="#E9F8F4" stroke="#0E7C6B" stroke-width="1.2"/>
 <text x="1229.5" y="641.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B" text-anchor="middle">Ready</text>
 <text x="1020" y="669" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Init: render-config -&gt; tmpfs</text>
-<text x="1020" y="689" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">RESP :6379 (dual-stack ::)</text>
-<text x="1020" y="709" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Admin :9736 (SHA-256 token_hash)</text>
+<text x="1020" y="689" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">RESP :6379 + opt. TLS/mTLS :6380</text>
+<text x="1020" y="709" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">metrics-proxy :8443 | Admin :9736</text>
 <text x="1020" y="729" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Slot / Sentinel / Replica router</text>
 <text x="1020" y="749" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Disk: /var/run/zixy/generation-floor</text>
 <rect x="1340" y="554" width="354" height="120" rx="12" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
@@ -135,16 +135,16 @@
 <text x="1386" y="585" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Admin Service</text>
 <rect x="1558" y="566" width="124" height="23" rx="11.5" fill="#E9F8F4" stroke="#0E7C6B" stroke-width="1.2"/>
 <text x="1620.0" y="581.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B" text-anchor="middle">ClusterIP Only</text>
-<text x="1356" y="609" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">&lt;name&gt;-admin · TCP 9736 (ALWAYS ClusterIP)</text>
-<text x="1356" y="629" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Read-only: /metrics, /readyz, /healthz</text>
-<text x="1356" y="649" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Mutating: /switch (Bearer token required)</text>
-<text x="1356" y="669" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Restrict Pod port 9736 via NetworkPolicy</text>
+<text x="1356" y="609" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">&lt;name&gt;-admin · :8443 HTTPS + :9736 HTTP</text>
+<text x="1356" y="629" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">RBAC HTTPS /metrics (:8443), probes (:9736)</text>
+<text x="1356" y="649" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Mutating: /switch &amp; /tls/reload (Bearer)</text>
+<text x="1356" y="669" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Restrict :8443 &amp; :9736 via NetworkPolicy</text>
 <rect x="1340" y="688" width="354" height="116" rx="12" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
 <g stroke="#0E7C6B" stroke-width="1.7" fill="#FFFFFF"><circle cx="1366" cy="715" r="10"/><path d="M1366 709 V715 L1370.5 717.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
 <text x="1386" y="719" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Probes &amp; Monitoring Stack</text>
 <text x="1356" y="743" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Readiness: HTTP GET /readyz (5s)</text>
-<text x="1356" y="763" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Liveness: TCP :9736 (avoids restart on backend down)</text>
-<text x="1356" y="783" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Prometheus ServiceMonitor + 16 Alerts</text>
+<text x="1356" y="763" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Liveness: GET /livez :9736 (loopback to zixy)</text>
+<text x="1356" y="783" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Prometheus ServiceMonitor + 20 Alerts</text>
 <text x="1356" y="803" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">ACP MonitorDashboard (cpaas-system)</text>
 <path d="M316 621 H366" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
 <path d="M646 621 H696" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>

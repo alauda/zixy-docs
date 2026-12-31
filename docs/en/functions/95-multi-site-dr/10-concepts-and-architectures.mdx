@@ -147,7 +147,7 @@ gateway by address, set `spec.switchover.architecture: HotStandby` explicitly.
 | Backend user permissions | The backend user must be allowed to run `HELLO ... SETNAME`, `CLIENT LIST`, `CLIENT UNBLOCK`, `CLIENT KILL`, and, in cluster mode, `CLUSTER NODES`. |
 | Uniform replication mode | All sites must use the same architecture (`ActiveActive` mesh or `HotStandby` peerof). Mixing modes is refused (`MixedArchitecture`). |
 | Network reachability | Both the `zixy-operator` Pod and every gateway Pod must reach all backend sites directly. |
-| Connection limits | No backend TLS, no Sentinel TLS, no Sentinel password, and no external Sentinel reference (`sentinelReference`). See [Current Limitations](../../limitations.mdx). |
+| Connection limits | No Sentinel password and no external Sentinel reference (`sentinelReference`). Backend and Sentinel TLS are supported per site (auto-derived for `instanceRef` or configured via `spec.sites[].backend.tls`; see [Configure TLS encryption and mTLS](../25-tls-encryption.mdx)). See [Current Limitations](../../limitations.mdx). |
 | Distinct endpoints | No two sites may share a data node or the same Sentinel and `masterName`. |
 
 ### Cache E2 static-only support
