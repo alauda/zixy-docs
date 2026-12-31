@@ -1,0 +1,240 @@
+---
+weight: 20
+i18n:
+  title:
+    zh: 架构
+title: Architecture
+---
+
+# Architecture
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation activeredis tmpfs */}
+
+Alauda Data Services Cache Proxy separates **control-plane orchestration**
+(`zixy-operator`) from **data-plane traffic handling** (`zixy`). Users declare
+desired state in `ZixyGateway` and submit manual multi-site actions through
+`ZixyGatewayOperation`. The operator reconciles the Kubernetes workloads and
+drives multi-site ownership decisions without modifying backend instances.
+
+<Directive type="info" title="Alpha status and switchover defaults">
+`zixy-operator` is currently in alpha. Automatic multi-site failover is
+disabled by default (`--enable-auto-failover=false`), `HotStandby` (`peerof`)
+pairs switch manually only, and `Failover` does not drain in-flight writes. See
+[Current Limitations](./limitations.mdx) for details.
+</Directive>
+
+## Control plane and data plane
+
+![Alauda Data Services Cache Proxy control plane and data plane architecture showing zixy-operator, mutating webhooks, the six-step reconcile turn, client and ClusterIP-only admin Services, zixy gateway Pods, and read-only resolution of Alauda Data Services Cache E1 and Cache E2 backends](./assets/gateway-architecture.svg)
+
+| Layer | Component / Resource | Responsibility |
+| --- | --- | --- |
+| Declarative API | `ZixyGateway`, `ZixyGatewayOperation` | Declares single-backend or multi-site config, authentication, routing, pooling, access, switchover policy, and manual switchover requests. |
+| Admission control | Three mutating webhooks (`zixy-operator`) | Validates new gateways strictly (name length, memory floor, Secrets, backend reachability, and site replication) and fills `sites[].serviceID` and `switchover.architecture`. Keeps updates lenient for emergency edits, and checks operations without dialling sites. |
+| Reconciler & Orchestrator | `ZixyGatewayReconciler`, `OperationReconciler`, `orchestrator.Engine` | Resolves backends in read-only mode, plans site membership, renders credential-free config, and manages child objects. Persists the compare-and-swap (CAS) decision record in `status.switchover`, drives switchovers over `POST /switch`, and deletes finished operations after `--operation-ttl`. |
+| Kubernetes workload | Deployment `<name>`, Services `<name>` and `<name>-admin`, ConfigMaps `<name>-config`, `<name>-accepted-spec`, `<name>-startup-intent` (multi-site), Secret `<name>-admin-token` (multi-site), PodDisruptionBudget (PDB) `<name>` when `replicas > 1`, optional `ServiceMonitor` | Runs `zixy` Pods with rolling updates (`maxUnavailable: 0`, `maxSurge: 1`), preferred cross-node pod anti-affinity, and isolated credential mounts. |
+| Data plane | `gateway` container (`zixy`) and `render-config` init container | Renders credentials into tmpfs at Pod startup and terminates client Redis® Serialization Protocol (RESP) traffic on port `6379`. Routes commands to primaries or replicas, enforces switch gates and generation floors, and serves admin and metrics HTTP on `spec.observability.port` (default `9736`). |
+
+### Reconcile turn and last-accepted spec
+
+Each `ZixyGateway` reconciliation runs up to six steps, as shown in the diagram
+above. A status write conflict ends the turn early. For multi-site gateways, a
+turn also stops early when Pods from a deleted gateway of the same name are
+still running. Under `orchestration: Operator`, a contradicted decision record
+stops the turn as well:
+
+1. **Observe**: reads the Deployment, `<name>-config`, `<name>-startup-intent`,
+   `<name>-accepted-spec`, Pods, and any `ZixyGatewayOperation` objects naming
+   the gateway.
+2. **Prepare**: resolves backends and Secrets, validates the spec, plans site
+   transitions, selects the acting spec, renders JSON, and runs server-side dry
+   runs on modified Services, ConfigMap, and Deployment.
+3. **Write site copy and decision record**: persists `status.sites` (plus any
+   initial or form-change decision record) in one CAS `status` update before
+   dialling sites.
+4. **Apply children**: creates or updates `<name>-admin-token`,
+   `<name>-startup-intent` (before the Deployment), both Services,
+   `<name>-config`, Deployment, `<name>-accepted-spec`, PDB, and any optional
+   `ServiceMonitor`.
+5. **Orchestrator step**: runs one step of the switchover state machine. This
+   step is skipped in any turn that wrote a new owner decision, so commands are
+   never sent before that decision is durably persisted.
+6. **Report**: commits updated status, Conditions, operation statuses, Events,
+   and startup intent.
+
+The operator never mutates `spec` during reconciliation. If a later spec edit
+fails validation or dry run, `SpecAccepted` becomes `False` and the gateway
+keeps running from `<name>-accepted-spec`. That ConfigMap holds the last valid
+spec without `sites` and without plaintext passwords, so a bad edit cannot
+disrupt serving or switching. Four safety overrides that only reduce automation
+still take effect from the current spec even when `SpecAccepted` is `False`:
+`switchover.suspend: true`, `switchover.mode: Manual`,
+`switchover.failback.mode: Manual`, and `sites[].maintenance: true`.
+
+## Topology hiding and networking
+
+Clients connect to the client Service `<name>` on TCP port `6379` (`ClusterIP`
+by default, or `NodePort` / `LoadBalancer` through `spec.access`). Inside each
+gateway Pod, `zixy` hides the backend topology:
+
+| Backend mode | Routing behavior |
+| --- | --- |
+| `cluster` | Discovers slots via `CLUSTER SHARDS` (falling back to `CLUSTER SLOTS`) from seed endpoints: Service names for `instanceRef`, or configured `endpoints`. Follows `MOVED` and `ASK` redirections internally, refreshing topology every `topologyRefreshInterval` (default `30s`) and adaptively on routing errors. |
+| `sentinel` | Queries all resolved Sentinel endpoints and tracks primary elections via `+switch-master` subscriptions. Routes writes to the active primary and eligible reads according to `spec.routing.readFrom`. |
+| `standalone` | Routes directly to a static primary, treating any endpoints listed after the first as static replicas. |
+
+With `instanceRef`, `zixy-operator` uses stable Kubernetes Service DNS names
+instead of Pod IPs. Backend Pod rescheduling therefore never changes the
+rendered ConfigMap or triggers a gateway rollout:
+
+- `Redis` Cluster: `<instance>-<i>.<namespace>:6379` (one headless Service per
+  shard).
+- `Redis` Sentinel: `rfs-<instance>-<i>.rfs-<instance>-hl.<namespace>:26379`
+  (each Sentinel Pod DNS name).
+- `Redis` Standalone: `rfr-<instance>-read-write.<namespace>:6379`.
+- `Valkey` Cluster: `<instance>.<namespace>:6379`.
+- `Valkey` Failover (mapped to `sentinel`):
+  `rfs-<instance>-<i>.rfs-<instance>.<namespace>:26379`.
+
+### Dual-stack listeners and Service separation
+
+Both the RESP client listener (port `6379`) and the admin HTTP listener
+(default port `9736`) bind `::` with `IPV6_V6ONLY=0`. This supports IPv4, IPv6,
+and dual-stack Pods, falling back to `0.0.0.0` on IPv4-only kernels.
+
+The admin listener is exposed only on a separate `ClusterIP` Service named
+`<name>-admin`. Changing `spec.access.serviceType` to `NodePort` or
+`LoadBalancer` affects only `<name>` and never exposes `/metrics`, `/healthz`,
+or `/readyz` externally. Because the admin listener binds `::` on the Pod
+network, add a `NetworkPolicy` that limits `spec.observability.port` (default
+`9736`) to Prometheus, kubelet probes, and, for multi-site gateways,
+`zixy-operator` Pods.
+
+### Probes, sizing, and rollout behavior
+
+Readiness uses HTTP `GET /readyz` on the admin port (`initialDelaySeconds: 5`,
+`periodSeconds: 5`) and stays unready until `zixy` holds a routable topology. In
+multi-site mode, it also waits for its switch gate to open, which requires the
+operator under `orchestration: Operator`.
+
+Liveness uses a TCP socket check on the admin port (`initialDelaySeconds: 15`,
+`periodSeconds: 20`). It intentionally avoids `/healthz`, which reflects
+backend health, so a backend outage does not cause kubelet to restart gateway
+Pods.
+
+`listener.workers` is rendered as `null` so `zixy` derives its worker thread
+count from the container CPU cgroup limit (`spec.resources.limits.cpu`, default
+`1`). Its internal memory budget is `min(4 GiB, floor(0.40 *
+cgroup_memory_limit))`. Because `zixy` refuses to start below `192 MiB`,
+`spec.resources.limits.memory` must be at least `480Mi` (default `1Gi`).
+
+`zixy` performs ordered cleanup on `SIGTERM` without draining in-flight
+requests. To reduce client disruption during rollouts, `spec.replicas` defaults
+to `2` and Deployments roll with `maxUnavailable: 0` and `maxSurge: 1`.
+Containers also run a 5-second `preStop` `SleepAction` inside a 30-second
+`terminationGracePeriodSeconds`, and a PDB (`maxUnavailable: 1`) is maintained
+whenever `spec.replicas > 1`.
+
+## Credential tmpfs isolation
+
+`zixy` reads one JSON config file (`argv[1]`) containing inline
+`auth.service_secret` and `auth.credentials[].secret` fields. To keep passwords
+out of ConfigMaps, Pod specs, and environment variables, `zixy-operator`
+combines four parts at Pod startup:
+
+![Pod startup and credential tmpfs isolation showing credential-free ConfigMap, 0400 Secret mounts, the render-config init container writing atomically into a 1 MiB memory-backed tmpfs volume, the non-root read-only zixy container, multi-site startup-intent and generation-floor mounts, and independent rollout triggers](./assets/credential-tmpfs-isolation.svg)
+
+1. **Credential-free ConfigMap (`<name>-config`)**: holds `config.json` with
+   secret fields omitted or empty, safe to read and diff.
+2. **Mounted Secret volumes**: each referenced Secret key is mounted read-only
+   with mode `0400` at `/etc/gateway/backend-credential`. When
+   `frontend.auth.mode: Password` uses a different Secret entry, that key is
+   mounted at `/etc/gateway/frontend-credential`.
+3. **`render-config` init container**: runs the operator image
+   (`/manager render`) to merge `/etc/gateway/config/config.json` with the
+   mounted Secret files. It checks that the Secrets match `auth.mode` and exits
+   with an error on any mismatch. Otherwise, it atomically writes `config.json`
+   (mode `0600`) to a 1 MiB memory-backed tmpfs `emptyDir` at
+   `/etc/gateway/runtime`.
+4. **`gateway` container**: runs `zixy /etc/gateway/runtime/config.json` with
+   `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, and all
+   Linux capabilities dropped. Both containers share the same non-root
+   UID/GID/FSGroup (`65532` by default).
+
+Because `<name>-config` holds no passwords, the Pod template tracks two
+independent rollout annotations:
+
+- `gateway.middleware.alauda.io/config-checksum`: truncated 32-character
+  SHA-256 digest of `config.json`.
+- `gateway.middleware.alauda.io/credential-checksum`: truncated 32-character
+  SHA-256 digest of the name, key, and value of each mounted Secret entry
+  (other keys in the same Secret are ignored). Rotating a password changes
+  `credential-checksum` and rolls Pods while `config-checksum` stays unchanged.
+
+See [Configure authentication](./functions/20-authentication.mdx) for the full
+authentication matrix and rotation workflow.
+
+## Single-backend vs multi-site architecture
+
+| Aspect | Single-backend (`spec.backend`) | Multi-site (`spec.sites` + `spec.switchover`) |
+| --- | --- | --- |
+| Active target | One resolved backend (`status.backend`). | 2 to 16 sites tracked in `status.sites` (`Pending`, `Active`, `Removing`). Traffic routes to one `status.switchover.owner`. |
+| ConfigMap and intent | `<name>-config` only. | `<name>-config` plus `<name>-startup-intent` (`startup-intent.json`, excluded from `config-checksum`). |
+| Admin token | `admin.token_hash` omitted; mutating `/switch` routes are disabled. | Operator creates a 256-bit bearer token in Secret `<name>-admin-token` (never mounted in gateway Pods) and writes its 64-character SHA-256 digest to `admin.token_hash`. |
+| Pod state and identity | Stateless Pod. | Downward API sets `POD_NAME` and `POD_UID` (used in `HELLO ... SETNAME` as `zixy:<gateway_uid>:<pod_uid>:<boot>`). A disk-backed 1 MiB `emptyDir` at `/var/run/zixy` stores `generation-floor`. |
+| Policy updates | Config changes trigger a rolling update. | `spec.switchover.policy` lives in `<name>-startup-intent`, not `<name>-config`. Under `orchestration: Operator`, changes push live via `POST /switch` (`op: "sync"`) with zero Pod restarts; under `orchestration: None`, Pods read it only at startup. |
+
+### Ownership, decision record, startup intent, and generation floor
+
+Under `orchestration: Operator`, single-writer safety across gateway Pods
+relies on four mechanisms:
+
+1. **Authoritative CAS decision record (`status.switchover`)**: stores `owner`,
+   monotonic `generation`, `phase` (`Serving`, `Preparing`, `Gated`,
+   `Committing`, `Aborted`, `Unconfirmed`), current `attempt`, failover
+   `episode`, and the last 10 `history` entries. Every update uses Kubernetes
+   `resourceVersion` CAS, and the operator never sends decision commands in the
+   same reconcile turn that writes the decision.
+2. **Pod-local generation floor (`/var/run/zixy/generation-floor`)**: each
+   `zixy` Pod writes its highest accepted generation to a disk-backed
+   `emptyDir` before opening traffic. A container crash-restart inside the same
+   Pod therefore cannot regress to an older owner or stale generation.
+3. **Startup intent (`<name>-startup-intent`)**: mounts `startup-intent.json`
+   at `/etc/gateway/intent` with `generation`, `owner`, `policy_version`, and
+   `policy`. On boot, `zixy` sets its floor to
+   `max(generation_floor_file, startup_intent.generation)`. Under
+   `orchestration: Operator`, a booting Pod starts `closed` until the operator
+   delivers the decided owner (`sync`, or an active `commit`, `abort`, or
+   `failover`). Under `orchestration: None`, it opens directly on
+   `staticOwner`. Updating `<name>-startup-intent` never changes
+   `config-checksum` or rolls Pods.
+4. **Lost or contradicted record protection**: if `status.switchover` is
+   missing (such as after restoring a `ZixyGateway` without its status), the
+   operator emits `RoutingStatusLost`. If a Pod or startup intent reports a
+   higher generation or conflicting owner, such as after an etcd rollback, the
+   operator emits `RecordContradicted` (or `RebuiltRecordRejected` for a
+   rebuilt record). It then moves the gateway to `Unconfirmed` with
+   `SwitchStuck` (reason `OwnerUnconfirmed`). In both cases, it sends no switch
+   commands until all recorded Pods agree (`OwnerConfirmed`) or an
+   administrator submits an `AcceptOwner` `ZixyGatewayOperation`.
+
+For switchover protocols, phases, and site lifecycle mechanics, see
+[Multi-site concepts and architectures](./functions/95-multi-site-dr/10-concepts-and-architectures.mdx).
+
+## Status phases and inspection
+
+`ZixyGateway.status.phase` reports one of three lifecycle phases:
+
+| Phase | Meaning |
+| --- | --- |
+| `Creating` | Workloads are being created or rolled out, or fewer replicas are ready than desired. |
+| `Ready` | Rollout is complete and all desired gateway replicas are ready. |
+| `Failed` | The gateway has no Deployment and cannot create one, such as on an unresolvable backend, rejected creation spec, or `Unconfirmed` state without a Deployment. Once a Deployment exists, later issues are reported in `status.message` and `status.conditions`. |
+
+Inspect live state and Conditions with:
+
+```bash
+kubectl -n <namespace> get zgw -o wide
+kubectl -n <namespace> describe zgw <name>
+kubectl -n <namespace> get zixygatewayoperation
+```

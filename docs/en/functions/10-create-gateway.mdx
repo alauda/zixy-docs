@@ -1,0 +1,435 @@
+---
+weight: 10
+i18n:
+  title:
+    zh: 创建网关
+title: Create a gateway
+---
+
+# Create a gateway
+
+{/* cspell:ignore zixy zixygateway zixygateways rfs rfr tmpfs */}
+
+Create a `ZixyGateway` (`gateway.middleware.alauda.io/v1alpha1`, short name
+`zgw`) to deploy a `zixy` proxy in front of a single backend instance.
+Supported backends are **Alauda Data Services Cache E1** (Redis® OSS) and
+**Alauda Data Services Cache E2** (Valkey® technology). Applications connect to
+one Service endpoint (`<name>:6379`) as if it were a standalone server. Inside
+the proxy, `zixy` handles cluster slot routing, `MOVED`/`ASK` redirects,
+Sentinel primary tracking, and replica reads.
+
+Each `ZixyGateway` targets either one backend (`spec.backend`, covered here) or
+2 to 16 sites (`spec.sites`). You cannot set both fields, and `spec.switchover`
+is valid only with `spec.sites`. For multi-site deployments, see
+[Multi-site concepts and architectures](./95-multi-site-dr/10-concepts-and-architectures.mdx).
+
+## Before you begin
+
+- Use only **Alauda Data Services Cache E1** (`Redis`, `middleware.alauda.io/v1`)
+  or **Alauda Data Services Cache E2** (`Valkey`, `rds.valkey.buf.red/v1alpha1`)
+  on Alauda Container Platform. Self-managed or third-party Redis server and
+  Valkey server deployments are unsupported; see [Introduction](../intro.mdx).
+- Install `redis-operator` and/or `valkey-operator` before starting
+  `zixy-operator`. Optional backend custom resource definitions (CRDs) are
+  probed once at startup, so restart `zixy-operator` if you install a backend
+  operator later. See [Install](../installation.mdx).
+- Choose a `metadata.name` that is a valid DNS-1035 label of **57 characters or
+  fewer** (lowercase letters, digits, and `-`, starting with a letter and
+  ending with a letter or digit). The admin Service adds `-admin`, which must
+  fit within Kubernetes' 63-character Service name limit.
+- Run Kubernetes 1.30 or newer (or Kubernetes 1.29 with
+  `PodLifecycleSleepAction` enabled) so gateway Pods can run their `preStop`
+  `sleep` hook.
+- Confirm that the backend does **not** use TLS or Sentinel authentication. For
+  an instance with external Sentinels, configure `mode: sentinel`, `endpoints`,
+  and `masterName` instead of `instanceRef`. See
+  [Current Limitations](../limitations.mdx).
+- Check client authentication: `spec.frontend.auth.mode` defaults to `Backend`.
+  When the backend requires a password, clients must send that same password
+  unless you set another mode in
+  [Configure authentication](./20-authentication.mdx).
+
+## Choose a backend configuration method
+
+Set either `instanceRef` or `mode` plus `endpoints` under `spec.backend`. Use
+`instanceRef` for Cache E1 and Cache E2 instances in the same cluster and
+namespace. Use `mode` and `endpoints` for cross-cluster Cache E1/E2 instances
+or instances with external Sentinels. A CRD Common Expression Language (CEL)
+rule rejects manifests that combine `instanceRef` with `mode` or `endpoints`.
+
+![Single-backend ZixyGateway resolution and generated Kubernetes resources comparing same-cluster instanceRef for Alauda Data Services Cache E1 and Cache E2 with cross-cluster address-based endpoints, refused configurations, admission validation, and owned Deployments, Services, ConfigMaps, and PDB](../assets/backend-resolution-and-create.svg)
+
+| Method | Required fields | Derived automatically | Optional overrides |
+| --- | --- | --- | --- |
+| Cache E1 `Redis` (`instanceRef`) | `instanceRef.kind: Redis`, `instanceRef.name` | `apiGroup` (`middleware.alauda.io`), topology `mode` (`cluster`, `sentinel`, or `standalone`), Service `endpoints`, `masterName` (`mymaster` for Sentinel), and default password Secret | `credential`, `masterName`, `topologyRefreshInterval` (default `30s`) |
+| Cache E2 `Valkey` (`instanceRef`) | `instanceRef.kind: Valkey`, `instanceRef.name` | `apiGroup` (`rds.valkey.buf.red`), topology `mode` (`cluster` for `cluster`, `sentinel` for `failover`), Service `endpoints`, `masterName` (`mymaster` for `failover`), and default `User` password Secret | `credential`, `masterName`, `topologyRefreshInterval` (default `30s`) |
+| Address-based `standalone` (`endpoints`) | `mode: standalone`, `endpoints` (1+ addresses) | Default port `6379` when omitted | `credential`, `topologyRefreshInterval` (default `30s`) |
+| Address-based `sentinel` (`endpoints`) | `mode: sentinel`, `endpoints` (1+ Sentinel addresses), `masterName` | Default port `26379` when omitted (`masterName` has no default) | `credential`, `topologyRefreshInterval` (default `30s`) |
+| Address-based `cluster` (`endpoints`) | `mode: cluster`, `endpoints` (1+ seed addresses) | Default port `6379` when omitted | `credential`, `topologyRefreshInterval` (default `30s`) |
+
+### How `instanceRef` resolves endpoints and credentials
+
+The operator reads referenced instances without modifying them. It builds
+stable Kubernetes Service DNS names instead of Pod IPs, so backend Pod restarts
+do not change `<name>-config` or roll gateway Pods:
+
+| Referenced instance | Instance `spec.arch` | Resolved gateway `mode` | Derived endpoints | Credential source (when `spec.backend.credential` is omitted) |
+| --- | --- | --- | --- | --- |
+| `Redis` (`middleware.alauda.io/v1`) | `cluster` | `cluster` | `<instance>-<i>.<namespace>:6379` for each shard `0..shards-1` (bootstrap seeds) | `status.passwordSecretName`, falling back to `spec.passwordSecret` (key `password`) |
+| `Redis` (`middleware.alauda.io/v1`) | `sentinel` | `sentinel` | `rfs-<instance>-<i>.rfs-<instance>-hl.<namespace>:26379` for each Sentinel (default `3`), `masterName: mymaster` | `status.passwordSecretName`, falling back to `spec.passwordSecret` (key `password`) |
+| `Redis` (`middleware.alauda.io/v1`) | `standalone` | `standalone` | `rfr-<instance>-read-write.<namespace>:6379` | `status.passwordSecretName`, falling back to `spec.passwordSecret` (key `password`) |
+| `Valkey` (`rds.valkey.buf.red/v1alpha1`) | `cluster` | `cluster` | `<instance>.<namespace>:6379` (bootstrap seed) | Matching default `User` (`valkey.buf.red/v1alpha1`, label `buf.red/name=<instance>`), last Secret in `spec.passwordSecrets` (key `password`) |
+| `Valkey` (`rds.valkey.buf.red/v1alpha1`) | `failover` | `sentinel` | `rfs-<instance>-<i>.rfs-<instance>.<namespace>:26379` for each Sentinel (default `3`), `masterName: mymaster` | Matching default `User` (`valkey.buf.red/v1alpha1`, label `buf.red/name=<instance>`), last Secret in `spec.passwordSecrets` (key `password`) |
+
+<Directive type="warning" title="Refused instance configurations">
+`zixy-operator` refuses `instanceRef` targets that the gateway cannot connect
+to:
+
+- `Valkey` instances with `spec.arch: replica` (no Sentinel reports which node
+  is primary).
+- `Redis` instances with `spec.enableTLS: true`, `spec.sentinel.sentinelReference`,
+  or `spec.sentinel.passwordSecret`.
+- `Valkey` instances with `spec.access.enableTLS: true`,
+  `spec.sentinel.access.enableTLS: true`, `spec.sentinel.sentinelReference`, or
+  `spec.sentinel.access.defaultPasswordSecret`.
+
+If your backend uses external Sentinels without authentication or TLS, define
+the gateway using `spec.backend.mode: sentinel`, `endpoints`, and `masterName`
+instead of `instanceRef`.
+</Directive>
+
+## Deploy over a managed instance (`instanceRef`)
+
+The referenced `Redis` or `Valkey` resource must exist in the same namespace as
+the `ZixyGateway`.
+
+### Front a managed `Redis` instance
+
+This manifest fronts a `Redis` instance named `my-cluster`. The same spec works
+for `cluster`, `sentinel`, and `standalone` instances because the operator
+reads `mode` from `Redis.spec.arch`:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: cluster-gateway
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-cluster
+    topologyRefreshInterval: 10s
+  replicas: 2
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "512Mi"
+    limits:
+      cpu: "1"
+      memory: "1Gi"
+EOF
+```
+
+### Front a managed `Valkey` instance
+
+This manifest fronts a `Valkey` instance named `my-valkey` (`cluster` or
+`failover` architecture, TLS disabled):
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: valkey-gateway
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Valkey
+      name: my-valkey
+  replicas: 2
+EOF
+```
+
+## Deploy over cross-cluster or address-based Cache E1/E2 `endpoints`
+
+Use `spec.backend.mode`, `spec.backend.endpoints`, and an optional
+`spec.backend.credential` Secret in the gateway namespace when `instanceRef`
+cannot reach the target Cache E1 or Cache E2 instance. Typical cases are a
+backend in another cluster or namespace, or a Cache E1/E2 instance with
+external Sentinels. Self-managed or third-party Redis server and Valkey server
+deployments remain unsupported.
+
+Address formatting rules:
+
+- Write addresses as `host:port`. If you omit the port, the operator adds
+  `6379` for `standalone` and `cluster`, or `26379` for `sentinel`.
+- Bracket IPv6 addresses when a port follows (`[fd00::10]:6379`).
+- `spec.backend.topologyRefreshInterval` defaults to `30s` and must be greater
+  than `0s`. Routing errors also trigger immediate discovery, so this interval
+  caps topology staleness.
+
+Create the backend password Secret first if the backend instance requires
+authentication:
+
+```bash
+kubectl -n default create secret generic cache-backend-auth \
+  --from-literal=password='<backend-password>'
+```
+
+### Address-based `standalone` backend
+
+Standalone topology is static. The **first** address in `endpoints` is the
+primary (`standalone_host`/`standalone_port`). Any remaining addresses are
+registered as static replicas (`standalone_replicas`) for replica read routing.
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: standalone-gateway
+  namespace: default
+spec:
+  backend:
+    mode: standalone
+    endpoints:
+      - cache-primary.example.svc:6379
+      - cache-replica-0.example.svc:6379
+    credential:
+      secretName: cache-backend-auth
+      key: password
+  replicas: 2
+EOF
+```
+
+### Address-based `sentinel` backend
+
+List the **Sentinel** addresses (not data nodes) in `endpoints` and set
+`masterName` explicitly. `masterName` has no default when using `endpoints` and
+is required by CRD validation.
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: sentinel-gateway
+  namespace: default
+spec:
+  backend:
+    mode: sentinel
+    endpoints:
+      - sentinel-0.example.svc:26379
+      - sentinel-1.example.svc:26379
+      - sentinel-2.example.svc:26379
+    masterName: mymaster
+    credential:
+      secretName: cache-backend-auth
+      key: password
+  replicas: 2
+EOF
+```
+
+### Address-based `cluster` backend
+
+Provide one or more cluster seed addresses in `endpoints`. You do not need to
+list every node; `zixy` discovers the full 16,384-slot map via
+`CLUSTER SHARDS` (falling back to `CLUSTER SLOTS`).
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: remote-cluster-gateway
+  namespace: default
+spec:
+  backend:
+    mode: cluster
+    endpoints:
+      - redis-node-0.example.svc:6379
+      - redis-node-1.example.svc:6379
+      - redis-node-2.example.svc:6379
+    credential:
+      secretName: cache-backend-auth
+      key: password
+  replicas: 2
+EOF
+```
+
+## Replicas, availability, and resource sizing
+
+### Replicas and PodDisruptionBudget
+
+- `spec.replicas` defaults to `2` (minimum `1`).
+- Run at least `2` replicas if clients cannot tolerate connection drops during
+  updates. On `SIGTERM`, `zixy` closes active connections instead of draining
+  in-flight requests; see [Current Limitations](../limitations.mdx).
+- The Deployment uses `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`), a
+  5-second `preStop` sleep so Service endpoints update first, and
+  `terminationGracePeriodSeconds: 30`.
+- When `spec.replicas > 1`, the operator creates a PodDisruptionBudget (PDB)
+  named `<name>` with `maxUnavailable: 1`. At `spec.replicas: 1`, it deletes
+  the PDB so node drains are not blocked.
+- Gateway Pods default to preferred pod anti-affinity (`weight: 100`) on
+  `kubernetes.io/hostname`. Override placement with `spec.affinity`,
+  `spec.nodeSelector`, or `spec.tolerations`.
+
+### Resources and the `480Mi` startup memory floor
+
+When `spec.resources` is omitted, the operator applies these defaults:
+
+| Setting | Default request | Default limit |
+| --- | --- | --- |
+| `cpu` | `500m` | `1` |
+| `memory` | `512Mi` | `1Gi` |
+
+Partial `spec.resources` blocks are not merged with these defaults. If you
+configure `spec.resources`, set both `limits.cpu` and `limits.memory`. Without
+a CPU limit, `zixy` runs a single worker. Without a memory limit, the `480Mi`
+check is skipped and `zixy` uses a fixed `512Mi` budget when no other cgroup
+memory limit applies.
+
+`zixy` sizes itself from both container limits at startup:
+
+- `spec.resources.limits.cpu` sets the worker thread count. The operator
+  renders `listener.workers` as `null` so `zixy` reads the cgroup CPU quota
+  directly. `ZixyGateway` has no separate `workers` or `threads` field.
+- `spec.resources.limits.memory` sets `zixy`'s data-path memory budget to
+  `min(4GiB, floor(0.40 * cgroup_memory_limit))`. Because `zixy` refuses to
+  start below `192Mi`, the admission webhook rejects new gateways with a memory
+  limit under **`480Mi`**.
+- On an update, the webhook warns instead of rejecting. The change is stored,
+  `SpecAccepted` turns `False` (`InvalidSpec`), and running Pods keep the last
+  accepted settings.
+
+<Directive type="info" title="Init container resources">
+Each gateway Pod runs a short-lived `render-config` init container using the
+operator image to merge credentials into an in-memory tmpfs volume
+(`sizeLimit: 1Mi`). Its resources are fixed at `10m` CPU / `32Mi` memory
+requests and `200m` CPU / `128Mi` memory limits.
+</Directive>
+
+## Generated Kubernetes resources
+
+For a single-backend `ZixyGateway` named `<name>`, the operator reconciles
+these resources in the same namespace. All carry `ownerReferences` for
+garbage collection when the `ZixyGateway` is deleted:
+
+| Resource | Name | Purpose |
+| --- | --- | --- |
+| `Deployment` | `<name>` | Runs the `render-config` init container and `gateway` (`zixy`) container. |
+| `Service` | `<name>` | Client-facing Service exposing TCP port `6379` (`redis`). |
+| `Service` | `<name>-admin` | Cluster-internal `ClusterIP` Service exposing `spec.observability.port` (default `9736`, `admin`). |
+| `ConfigMap` | `<name>-config` | Credential-free `config.json` template mounted read-only into `render-config`. |
+| `ConfigMap` | `<name>-accepted-spec` | Last spec generation that passed all checks and API server dry run (Secret names only, never passwords). |
+| `PodDisruptionBudget` | `<name>` | Created when `spec.replicas > 1` (`maxUnavailable: 1`); removed at `spec.replicas: 1`. |
+| `ServiceMonitor` | `<name>` | Optional per-gateway scrape config created only when `spec.observability.serviceMonitor: true` and the operator's cluster-wide `ServiceMonitor` is disabled. |
+
+## Verify the gateway
+
+Watch the `ZixyGateway` until `PHASE` becomes `Ready`:
+
+```bash
+kubectl -n default get zgw -w
+```
+
+Display extended columns (`ENGINE`, `ARCH`, `SWITCH-MODE`, `AUTH`, `ACCESS`,
+and `MESSAGE`):
+
+```bash
+kubectl -n default get zgw cluster-gateway -o wide
+```
+
+Default and wide `kubectl get zgw` columns:
+
+| Column | JSONPath | Meaning |
+| --- | --- | --- |
+| `PHASE` | `.status.phase` | Coarse lifecycle phase: `Creating`, `Ready`, or `Failed`. |
+| `REPLICAS` | `.spec.replicas` | Desired gateway Pod count. |
+| `MODE` | `.status.backend.mode` | Resolved single-backend topology (`cluster`, `sentinel`, or `standalone`). |
+| `OWNER` | `.status.switchover.owner` | Active owner site (multi-site gateways only). |
+| `GEN` | `.status.switchover.generation` | Decided routing generation (multi-site gateways only). |
+| `SWITCH` | `.status.switchover.phase` | Switchover phase (multi-site gateways only). |
+| `AGE` | `.metadata.creationTimestamp` | Resource age. |
+| `ENGINE` (`-o wide`) | `.status.backend.engine` | Resolved single-backend engine (`redis` or `valkey`). |
+| `ARCH` (`-o wide`) | `.status.switchover.architecture` | Multi-site replication architecture (`ActiveActive` or `HotStandby`). |
+| `SWITCH-MODE` (`-o wide`) | `.status.switchover.effectiveMode` | Effective switchover mode (`Manual` or `Auto`, multi-site gateways only). |
+| `AUTH` (`-o wide`) | `.spec.frontend.auth.mode` | Client authentication mode (`Backend`, `Password`, or `None`). |
+| `ACCESS` (`-o wide`) | `.spec.access.serviceType` | Client Service type (`ClusterIP`, `NodePort`, or `LoadBalancer`). |
+| `MESSAGE` (`-o wide`) | `.status.message` | Replica readiness summary or blocking error detail. |
+
+Inspect the resolved backend, Conditions, and owned objects:
+
+```bash
+kubectl -n default describe zgw cluster-gateway
+kubectl -n default get zgw cluster-gateway -o jsonpath='{.status.backend}{"\n"}'
+kubectl -n default get deploy,pods,svc,pdb,cm -l app.kubernetes.io/instance=cluster-gateway
+```
+
+### Status phases and Conditions
+
+`status.phase` summarizes the Deployment rollout:
+
+| `status.phase` | Meaning |
+| --- | --- |
+| `Creating` | Deployment is pending creation, or a rollout is still in progress (not all desired replicas are updated and ready, or old replicas remain). |
+| `Ready` | Deployment observed the current generation, every desired replica is updated and ready, and zero old replicas remain. |
+| `Failed` | No Deployment exists yet and reconciliation hit a blocking error (invalid spec, unresolved backend, or missing Secret). |
+
+Single-backend gateways report four Conditions in `status.conditions`:
+
+| Condition type | `Status: True` | `Status: False` / `Unknown` |
+| --- | --- | --- |
+| `BackendResolved` | `BackendResolved`: backend endpoints, mode, and instance metadata resolved. | `BackendUnresolved`: instance missing, CRD absent at operator startup, unsupported TLS/Sentinel config, or invalid endpoints. |
+| `SpecAccepted` | `Accepted`: current `metadata.generation` is in use (`status.acceptedGeneration` matches `status.observedGeneration`). | `False` (`InvalidSpec`, `BackendUnresolved` for a new generation, `CredentialMissing`, `RenderFailed`, `RejectedByAPIServer`, or `ReconcileFailed` when an API call fails or conflicts while retrying) or `Unknown` (`NotYetApplied`). A running gateway keeps serving `<name>-accepted-spec` until you fix the spec. |
+| `Available` | `Ready` (rollout complete) or `RolloutInProgress` (at least `spec.replicas` Pods ready, counting previous-revision Pods). | `Creating` or `Failed`: fewer than `spec.replicas` Pods are ready. |
+| `ClientAuthDisabled` | `AuthModeNone` or `BackendHasNoPassword`: active config requires no client password. `RolloutInProgress` or `PodsWithoutClientPassword`: at least one running Pod still allows unauthenticated clients. | `ClientPasswordRequired`: all running Pods require client authentication. |
+
+With admission webhooks enabled (`--enable-webhooks=true`), creation validates
+name length, the `480Mi` memory floor, referenced instances and Secrets, and
+backend reachability immediately. The create webhook uses `failurePolicy: Fail`,
+a 20-second webhook timeout, and a 15-second internal deadline.
+
+Without webhooks, reconciliation still checks the memory floor, referenced
+instance, and Secrets, reporting errors in `status.conditions` and
+`status.message`. It does not dial the backend. An unreachable backend or wrong
+password appears only as Pods failing readiness (`Available=False`, `PHASE`
+stays `Creating`), while an oversized name reports `SpecAccepted=False`
+(`RejectedByAPIServer`).
+
+### Test a client connection
+
+From a Pod with `redis-cli` or `valkey-cli`, send a write to `<name>:6379` to
+verify both login and backend connectivity. Use `SET` rather than `PING`,
+because `zixy` answers `PING` locally without reaching the backend:
+
+```bash
+kubectl -n default run zixy-smoke --rm -it --restart=Never \
+  --image=<redis-or-valkey-cli-image> -- \
+  redis-cli -h cluster-gateway -p 6379 --askpass SET zixy:create:check ok EX 60
+```
+
+Expected output:
+
+```text
+OK
+```
+
+Omit `--askpass` if the backend has no password under `mode: Backend`, or if
+`spec.frontend.auth.mode` is `None`.
+
+## Next steps
+
+- Set separate client passwords, access control list (ACL) users, and password
+  rotation: [Configure authentication](./20-authentication.mdx).
+- Expose the gateway and tune read routing or connection pooling:
+  [Configure access, routing, and pooling](./30-access-and-routing.mdx).
+- Verify Prometheus scraping, `/readyz`, and alerts:
+  [Monitor and alert on gateways](./75-monitoring-and-alerts.mdx).
+- Review the full `ZixyGateway` CRD schema:
+  [ZixyGateway](../apis/kubernetes_apis/zixy/zixygateway.mdx).

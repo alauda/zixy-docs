@@ -1,0 +1,392 @@
+---
+weight: 30
+i18n:
+  title:
+    zh: 配置自动切换与回切
+title: Configure automatic switchover and failback
+---
+
+# Configure automatic switchover and failback
+
+On `ActiveActive` multi-site gateways, `zixy-operator` can fail over
+automatically when a majority of gateway Pods confirm that the owner site is
+down. It can also run a planned automatic failback once a higher-priority site
+recovers and catches up.
+
+## Before you begin
+
+- Confirm your gateway fronts 2 to 16 accepted `ActiveActive` (mesh) Alauda Data
+  Services Cache E1 (Redis® server 7.2) sites running `redis-operator >= v5.1.0`
+  (recommended `>= v5.1.1`). `HotStandby` gateways never switch automatically.
+- Configure `zixy-operator` with `--enable-auto-failover=true`. This flag is off
+  by default and intended for controlled test environments only until ECO-2547
+  is resolved; see [Install](../../installation.mdx).
+- For automatic failback (`spec.switchover.failback.mode: Auto`), scale
+  `zixy-operator` from 1 replica to at least 2 replicas with `--leader-elect`
+  enabled. Automatic failback also requires a Cache E1 build carrying the
+  ECO-1119 `active-redis` fields (unreleased `v5.1.2` or `v5.2.0`); released
+  `v5.1.0` and `v5.1.1` report `auto_failback_unsupported`.
+
+## Default safety settings and operator feature gates
+
+Automatic failover and automatic failback are off by default in both the
+operator and the `ZixyGateway` schema:
+
+- `spec.switchover.mode` defaults to `Manual`.
+- `spec.switchover.failback.mode` defaults to `Manual`.
+- The `zixy-operator` flag `--enable-auto-failover` defaults to `false`.
+
+<Directive type="warning" title="Automatic failover is disabled by default (ECO-2547)">
+  `--enable-auto-failover` defaults to `false` because `Failover` does not drain
+  in-flight requests. A write sent right before failover can reach the old owner
+  late and overwrite a confirmed write on the new owner once replication resumes
+  (known defect ECO-2547). Active client connections can drop during an outage,
+  and occasional requests sent around or after failover can receive no reply
+  (known defect ECO-2548). Configure client read and command timeouts, enable
+  automatic reconnection, and retry only idempotent commands after `outcome
+  unknown` or a timeout. Leave `--enable-auto-failover` off in production until
+  ECO-2547 is resolved; enable it only in controlled test environments.
+</Directive>
+
+When `--enable-auto-failover=false`:
+
+- Creating a `ZixyGateway` with `spec.switchover.mode: Auto` or
+  `spec.switchover.failback.mode: Auto` fails with `auto_failover_not_open` when
+  webhooks are enabled. Without webhooks, the gateway is created with
+  `effectiveMode: Manual`.
+- Updating an existing gateway to `spec.switchover.mode: Auto` is accepted with
+  an admission warning when webhooks are enabled. Rendered `zixy` config stays
+  in `manual` mode, and `status.switchover.effectiveMode` remains `Manual`.
+  `effectiveModeReason` reports `auto_failover_not_open` unless a relationship
+  reason such as `hot_standby` takes precedence.
+- Automatic failback requires `effectiveMode: Auto` and stays disabled whenever
+  `--enable-auto-failover` is `false`.
+
+### Two-replica high-availability (HA) requirement for automatic failback
+
+Automatic failback (`spec.switchover.failback.mode: Auto`) requires four
+conditions:
+
+1. `--enable-auto-failover=true` on the `zixy-operator` Deployment.
+2. `spec.switchover.mode: Auto` and `status.switchover.effectiveMode: Auto` on
+   an accepted `ActiveActive` gateway.
+3. **At least 2 `zixy-operator` replicas**. The default Deployment runs 1
+   replica with `--leader-elect` enabled and must be scaled up. With 1 operator
+   replica, automatic failover still works, but automatic failback is blocked
+   with `status.switchover.failback.blockedBy: ["operator_replicas_lt_2"]`.
+4. A majority of active gateway Pods reporting `auto_failback_supported == true`.
+   Released `redis-operator` `v5.1.0` and `v5.1.1` lack the ECO-1119
+   `active-redis` fields and report `auto_failback_unsupported`; automatic
+   failback requires unreleased `v5.1.2` or `v5.2.0`.
+
+## Multi-pod recommendation quorum and `quorumHold`
+
+`zixy-operator` never fails over on a single Pod's report. On every `Serving`
+tick (default `2s`), it polls all active (non-terminated) gateway Pods
+deduplicated by Pod UID. Automatic failover requires a strict majority
+(`floor(N / 2) + 1`) to recommend the same target.
+
+![Automatic failover peer checks and majority quorum sequence showing health probing, INFO activeredis peer checks, 2-second Serving tick polling, strict blocked_by filtering, quorumHold dwell, anti-flap guards, and ECO-2547 safety defaults](../../assets/auto-failover-quorum-sequence.svg)
+
+### Vote eligibility rules
+
+A Pod's recommendation counts as a failover vote for target `to` only when every
+check passes:
+
+- `GET /recommendations` returns a fresh entry (`now_ms < evaluated_at +
+  valid_for`).
+- `generation` matches `status.switchover.generation`, `policy_version` matches
+  `status.switchover.policyVersion`, and `from` matches
+  `status.switchover.owner`.
+- `action` is `"failover"`, `to` is a different `Active` site, and `to` does not
+  have `sites[].maintenance: true`.
+- `blocked_by` contains no failover blocker; see
+  [Peer checks and `blocked_by` rules](#peer-corroboration-and-fail-closed-blocked_by-semantics).
+- When the Pod's `GET /policy` report classifies the current owner, that state
+  is strictly `"down"` (not `"suspect"`, `"degraded"`, `"partial"`, `"up"`, or
+  `"unknown"`).
+
+If at least one Pod casts an eligible failover vote but no target reaches a
+majority, automatic failover is blocked and `RecommendationsDiverge` becomes
+`True` (`Reason: Diverged`). This happens when Pods split across targets or when
+other Pods are unreachable, stale, or on an older `policyVersion`. A minority
+vote for a different target alongside a majority also sets
+`RecommendationsDiverge=True`, without blocking the majority target. With zero
+eligible votes, the condition stays `False`.
+
+### Dwell confirmation (`auto.quorumHold`)
+
+When `effectiveMode` is `Auto` and no guard (`suspend`, `minDwell`,
+`budget_exhausted`) blocks switching, a majority vote records
+`status.switchover.pendingQuorum` (`action`, `to`, `generation`, `since`). The
+operator waits for consensus to hold continuously for
+`spec.switchover.auto.quorumHold` (default `2s`). `pendingQuorum` is never set
+in `Manual` mode and begins only after `minDwell` expires.
+
+If the owner recovers or consensus breaks before `quorumHold` elapses,
+`pendingQuorum` clears with no switch and no generation consumed. `quorumHold`
+also applies before starting an automatic failback.
+
+### Target selection in 3+ site meshes
+
+With 3 or more `ActiveActive` sites, healthy peers are ranked by
+`spec.sites[].priority` (highest first). Sites with `maintenance: true`, failed
+admission checks, or a latched `integrityAlarm` are skipped in favor of the next
+highest-priority eligible site.
+
+## Peer checks and `blocked_by` rules \{#peer-corroboration-and-fail-closed-blocked_by-semantics}
+
+By default, `spec.switchover.policy.requirePeerCorroboration` is `true`.
+
+A gateway Pod marks an unreachable owner as `down` for automatic failover only
+when healthy peer sites confirm the outage via active-redis replication
+(`peer_sees_site_down`). If the gateway loses contact with the owner without
+peer confirmation, the Pod marks the owner `suspect` (shown in
+`status.sites[].health` as `Degraded`) and stamps `blocked_by` with one of two
+tokens:
+
+- `peer_sees_replicating`: peer evidence does not confirm an outage, for example
+  because a peer still sees live replication from the owner.
+- `no_peer_corroboration`: no peer has usable evidence, for example because peer
+  replication readings are missing or stale.
+
+This check stops a gateway-side network partition from triggering failover while
+the owner is still alive and serving other peers.
+
+When counting failover votes, `zixy-operator` applies strict `blocked_by`
+filtering:
+
+- Five failback-only tokens (`outside_window`, `failback_backoff`,
+  `failback_probation`, `failback_daily_cap`, and `stable_period`) never block
+  emergency failover.
+- Every other non-empty token prevents that Pod from casting a failover vote.
+  This includes `peer_sees_replicating`, `no_peer_corroboration`,
+  `target_not_ready`, `target_not_failback_ready`, `capability_unsupported`,
+  `integrity_alarm`, `target_maintenance`, `pinned`, `min_dwell`,
+  `budget_exhausted`, `switch_in_progress`, and any unrecognized token.
+
+## Anti-flap guards, `suspend`, and `maintenance`
+
+| Field | Default | Scope | Behavior |
+| --- | --- | --- | --- |
+| `spec.switchover.auto.quorumHold` | `2s` | Automatic failover and failback | Continuous majority duration required before starting an automatic switch. |
+| `spec.switchover.auto.minDwell` | `5m` | Automatic failover and failback | Minimum time after `status.switchover.lastSwitchFinishedAt` before another automatic switch can start. |
+| `spec.switchover.auto.maxSwitchesPerHour` | `3` | Automatic failover and failback | Rolling 1-hour cap tracked in `status.switchover.autoSwitchTimestamps`. Reaching it degrades `effectiveMode` to `Manual` (`budget_exhausted`). Raising the cap restores `Auto` without rolling Pods. Manual operations do not count against it. |
+| `spec.switchover.suspend` | `false` | All automatic decisions and `SiteRemoval` | Pauses automatic failover, automatic failback, and `SiteRemoval` switches (`effectiveModeReason: suspended`) without rolling Pods. Aborts any undecided (`Preparing` or `Gated`) automatic or `SiteRemoval` attempt. Manual operations still run. |
+| `spec.sites[].maintenance` | `false` | Per-site target selection | Excludes the site from automatic failover, automatic failback (`target_maintenance`), and `SiteRemoval` selection. Pushed live via `sync` without rolling Pods. |
+
+### Pausing automation and rollout impact
+
+Changing the rendered `zixy` switch mode between `manual` and `auto` updates
+`<name>-config` and rolls Pods, closing active connections because `zixy` does
+not drain on `SIGTERM`. This happens when toggling `spec.switchover.mode` or
+when enabling `--enable-auto-failover=true` for gateways already requesting
+`Auto`. During an incident, set `spec.switchover.suspend: true` instead to
+pause automation without rolling Pods.
+
+If a stored edit fails operator validation (`SpecAccepted=False`), the gateway
+keeps running on `<name>-accepted-spec`. Four automation-reducing fields still
+take effect immediately from the current stored spec:
+
+- `spec.switchover.suspend: true`
+- `spec.switchover.mode: Manual`
+- `spec.switchover.failback.mode: Manual`
+- `spec.sites[].maintenance: true`
+
+This lets you freeze automation even when another field in `spec` is invalid.
+Edits rejected by the Kubernetes API server for schema or Common Expression
+Language (CEL) errors store nothing, so patch `spec.switchover.suspend: true`
+by itself during an incident.
+
+### Interaction with manual operations
+
+- Manual preemption: submitting a manual `Switchover` or `Failback` during an
+  undecided (`Preparing` or `Gated`) automatic attempt aborts the automatic
+  attempt, then starts the manual operation once the abort completes.
+- Escalation to failover: suppose `effectiveMode` is `Auto` and the current
+  owner goes `down` across a majority of Pods while a planned switch (manual or
+  automatic) is in `Preparing` or `Gated`. The operator escalates immediately to
+  an automatic `Failover` to the same target. Any manual planned operation is
+  marked `Superseded` (`ReplacedByFailover`) with Warning event
+  `EscalatedToFailover`.
+
+## Automatic failback policy and guards
+
+![Automatic failback six-stage safety gate pipeline detailing operator HA replicas, gateway ActiveActive Auto mode, backend module auto_failback_supported capability, FailbackReady convergence and reverse-sync, schedule window and probation caps, and quorumHold planned execution](../../assets/auto-failback-gate-pipeline.svg)
+
+Configure failback under `spec.switchover.failback`:
+
+| Field | Default | Allowed values / format | Purpose |
+| --- | --- | --- | --- |
+| `mode` | `Manual` | `Manual`, `Auto` | `Manual` sets `FailbackReady=True` and waits for `Failback` or `AcceptOwner`. `Auto` starts a planned two-phase failback once all checks and guards pass. |
+| `policy` | `Priority` | `Priority` | Selects the highest-priority eligible departed site in the open episode whose priority exceeds the current owner's. |
+| `stablePeriod` | `10m` | Duration `> 0s` | Continuous time forward checks (and reverse-sync when a majority of Pods report `auto_failback_supported: true`) must hold before `FailbackReady` becomes `True`. Resets if the target or either site's `(run_id, master_replid)` changes. |
+| `maxLagBytes` | Unset | Kubernetes Quantity (such as `64Mi`) | Caps forward replication lag (`owner_head - target_offset`) during `stablePeriod`. |
+| `window` | Unset | `start`, `end` (`HH:MM`, 24-hour), `timeZone` (IANA name, default `UTC`) | Restricts automatic failback to a daily window (`[start, end)`; wraps midnight when `end < start`). Invalid timezones block failback (`outside_window`). |
+| `probation` | `1h` | Duration `> 0s` | Starts only after an automatic failback commits and blocks another automatic failback to that site (`failback_probation`, tracked in `probationBySite`). Survives episode closure. If the site goes `down` across a majority during probation, the operator emits `FailbackProbationViolation` and latches the site in `autoDisabledSites` (`site_auto_failback_disabled`). |
+| `maxPerSitePerDay` | `2` | Integer `>= 1` | Caps automatic failbacks to the same site in a rolling 24-hour window (`autoHistory` / `autoCount24h`, blocker `failback_daily_cap`). |
+
+If fewer than a majority of Pods report `auto_failback_supported: true`,
+reverse-sync is skipped and `FailbackReady` reflects forward checks only. Verify
+stranded writes manually before submitting `Failback`.
+
+### Consecutive abort backoff and latch
+
+An automatic failback failure occurs when precheck fails or an attempt aborts,
+including from gateway Pod joins or restarts. Yielding to `suspend`, manual
+preemption, or the target leaving use does not count as a failure.
+
+- After the first and second failures, the operator backs off for `1m` and then
+  `2m`, reported as `failback_backoff` in `status.switchover.failback.blockedBy`.
+- The **third consecutive failure** latches automatic failback off with
+  `autoDisabledReason: max_consecutive_aborts` and emits Warning event
+  `AutoFailbackDisabled`.
+- Any latch (`autoDisabledSites`, `max_consecutive_aborts`, or `status_lost`
+  after record recovery) stays active until cleared by `AcceptOwner`. Note that
+  `AcceptOwner` in `Serving` phase closes the open episode so no automatic
+  failback runs for that outage; run a manual `Failback` first if you still want
+  traffic to return. Confirming ownership from `Unconfirmed` can also leave
+  `status_lost` latched until a second `AcceptOwner` runs. See
+  [Run manual switchover operations](./20-manual-operations.mdx).
+
+## Live policy tuning (`spec.switchover.policy`)
+
+Edits to `spec.switchover.policy` update `<name>-startup-intent` and push live
+to gateway Pods via `POST /switch` (`op: "sync"`). Each edit increments
+`status.switchover.policyVersion` and updates the 64-character SHA-256
+`status.switchover.policyHash`. Changing policy fields never rolls Pods.
+
+While Pods catch up to a new `policyVersion`, `effectiveMode` temporarily drops
+to `Manual` (`policy_rollout`) for up to `spec.switchover.policyRolloutTimeout`
+(default `30s`). If a reachable Pod still lags past that timeout, `Auto` resumes
+with Warning event `PolicyRolloutTimeout`, and stale Pods count as disagreeing
+in quorum.
+
+Key policy fields and defaults:
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `evaluationInterval` | `1s` | Policy evaluation cadence (`longWindow / evaluationInterval` must be `< 128`). |
+| `shortWindow` / `longWindow` | `10s` / `60s` | Sliding metric windows (`0 < shortWindow <= longWindow`). |
+| `missingAfter` | `60s` | Default missing-signal timeout. |
+| `slowThreshold` | `64ms` | Must be a power-of-two histogram bucket boundary in `[1ms, 32768ms]`. |
+| `siteDownPrimaryFraction` | `"0.5"` | Fraction of unreachable slot-holding primaries in `(0, 1]` required to mark a site down. |
+| `requirePeerCorroboration` | `true` | Requires peer replication confirmation before marking a site down for automatic failover. |
+| `targetStable` | `30s` | Minimum time a failover target must stay up before becoming eligible (`>= 0s`). |
+| `linkStalledAfter` | `15s` | Idle or stalled replication link timeout (`> 0s`). |
+| `thresholds` | Unset (max 16) | Per-rule overrides (`enter`, `exit`, `for`, `clearFor`, `minSamples`, `missingAfter`) for the 10 built-in rules: `site_down`, `site_partial`, `peer_sees_site_down`, `not_recovered`, `site_dial_failing`, `fault_ratio_high`, `slow_requests_high`, `replication_lag_high`, `replication_stalled`, `apply_errors_increased`. |
+
+## Hot Standby limits and `effectiveModeReason` reference \{#hot-standby-strict-refusal-and-effectivemodereason-degradation-table}
+
+`HotStandby` (`peerof`) gateways never run automatic failover or automatic
+failback, even with `--enable-auto-failover=true` and 2+ operator replicas.
+
+With webhooks enabled, creating a `HotStandby` gateway with `switchover.mode:
+Auto` or `failback.mode: Auto` is rejected with this message:
+
+`The sites are hot standby, which is only switched manually; set switchover.mode and failback.mode to Manual.`
+
+Without webhooks, the gateway is created with `effectiveMode: Manual`. On
+updates, `effectiveMode` stays `Manual` with `effectiveModeReason: hot_standby`,
+and rendered `zixy` `switch_mode` stays `manual`.
+
+When `status.switchover.effectiveMode` is `Manual` despite requesting `Auto` (or
+when orchestration or architecture blocks automation), check
+`status.switchover.effectiveModeReason`:
+
+| `effectiveModeReason` | Cause | Recovery action |
+| --- | --- | --- |
+| `orchestration_none` | `spec.switchover.orchestration` is `None`. | Set `orchestration: Operator` and remove `staticOwner` once all sites pass orchestrated checks. |
+| `owner_unconfirmed` | Decision record was lost or contradicted (`phase: Unconfirmed`). | Resolve ownership with an `AcceptOwner` operation. |
+| `sites_not_accepted` | `SitesAccepted` has a contradiction (`ActiveRedisDisabled`, `MixedArchitecture`, `ServiceIDConflict`, or `ServiceIDMismatch`). | Fix the replication or `serviceID` conflict named in the `SitesAccepted` message. |
+| `architecture_unknown` | Site replication architecture is not settled yet (shown when spec requests `Auto`). | Wait for site probing, configure active-redis mesh, or declare `spec.switchover.architecture`. |
+| `hot_standby` | Gateway architecture is `HotStandby` (`peerof`). | Expected: `HotStandby` is manual-only. Use `ZixyGatewayOperation`. |
+| `architecture_mismatch` | Gateway is recorded as `ActiveActive`, but `spec.switchover.architecture`, or every site instance declaring a mode, now disagrees. If only some sites differ, see `sites_not_accepted`. | Align `spec.switchover.architecture` and every site's replication mode. |
+| `auto_failover_not_open` | `zixy-operator` is running with `--enable-auto-failover=false` (default). | Keep `Manual` in production, or enable `--enable-auto-failover=true` in controlled test environments. |
+| `suspended` | `spec.switchover.suspend` is `true`. | Set `spec.switchover.suspend: false` when ready to resume automatic decisions. |
+| `capability_unsupported` | At least one reachable gateway Pod reports a site with `capability: Unsupported`. | Check `status.sites[].capabilityReasons` and verify Redis server 7.2 and active-redis module support. |
+| `budget_exhausted` | `auto.maxSwitchesPerHour` was reached within the rolling 1-hour window. | Wait for entries in `status.switchover.autoSwitchTimestamps` to expire, or raise `auto.maxSwitchesPerHour`. |
+| `policy_rollout` | Reachable gateway Pods report mixed `policyVersion` values within `policyRolloutTimeout` (`30s`). | Wait for `sync` convergence. If `PolicyRolloutTimeout` fires, check Pods whose `status.switchover.replicas[].policyVersion` lags `status.switchover.policyVersion`. |
+
+## Example automatic failover and failback configuration
+
+This example requires `zixy-operator` to run with `--enable-auto-failover=true`
+and at least 2 operator replicas for automatic failback. On a default
+installation with webhooks enabled, creating it fails with
+`auto_failover_not_open`. The manifest configures an `ActiveActive` gateway with
+automatic failover, automatic failback during an off-peak UTC window, and
+default `requirePeerCorroboration: true`:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: orders-gateway
+  namespace: default
+spec:
+  replicas: 3
+  sites:
+    - name: dc-a
+      priority: 100
+      backend:
+        instanceRef:
+          kind: Redis
+          name: redis-a
+    - name: dc-b
+      priority: 50
+      backend:
+        mode: sentinel
+        endpoints:
+          - sentinel-0.dc-b.example:26379
+          - sentinel-1.dc-b.example:26379
+          - sentinel-2.dc-b.example:26379
+        masterName: mymaster
+  switchover:
+    mode: Auto
+    auto:
+      quorumHold: 5s
+      minDwell: 5m
+      maxSwitchesPerHour: 3
+    failback:
+      mode: Auto
+      policy: Priority
+      stablePeriod: 10m
+      maxLagBytes: 64Mi
+      probation: 1h
+      maxPerSitePerDay: 2
+      window:
+        start: "01:00"
+        end: "05:00"
+        timeZone: UTC
+    policy:
+      requirePeerCorroboration: true
+      targetStable: 30s
+      linkStalledAfter: 15s
+EOF
+```
+
+## Verify effective mode and failback state
+
+```bash
+kubectl -n default get zgw orders-gateway -o wide
+kubectl -n default get zgw orders-gateway -o jsonpath='{.status.switchover.effectiveMode}{" reason="}{.status.switchover.effectiveModeReason}{" policyVer="}{.status.switchover.policyVersion}{"\n"}'
+kubectl -n default get zgw orders-gateway -o jsonpath='{.status.switchover.failback}{"\n"}'
+```
+
+Confirm:
+
+- `SWITCH-MODE` (in `-o wide`) shows `Auto` and `effectiveModeReason` is empty.
+- All Pods in `status.switchover.replicas` share the same `policyVersion` and
+  `policyHash`.
+- Prometheus alerts from `PrometheusRule/zixy-switchover` (`ZixyAutoModeDegraded`,
+  `ZixyAutoFailoverTriggered`, `ZixyAutoFailbackDisabled`) are wired to your
+  alerting pipeline; see
+  [Monitor and alert on gateways](../75-monitoring-and-alerts.mdx).
+
+## Next steps
+
+- [Run manual switchover operations](./20-manual-operations.mdx)
+- [Manage site topology changes](./40-site-lifecycle.mdx)
+- [Monitor and alert on gateways](../75-monitoring-and-alerts.mdx)
+- [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)

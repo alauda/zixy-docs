@@ -1,0 +1,160 @@
+---
+weight: 16
+i18n:
+  title:
+    zh: 升级
+title: Upgrade
+---
+
+# Upgrade
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation operatorhub installplan */}
+
+Upgrade the **Alauda Data Services Cache Proxy** (`zixy-operator`) package and
+its default `zixy` data-plane image. This guide covers Operator Lifecycle
+Manager (OLM) upgrades with manual `InstallPlan` approval and migrations across
+breaking pre-GA alpha builds.
+
+For a fresh installation, follow [Install](./installation.mdx). For compatible
+Alauda Container Platform, Alauda Data Services Cache E1, and Alauda Data
+Services Cache E2 versions, see the
+[compatibility and support matrix](./release_notes.mdx#compatibility-and-support-matrix).
+
+## Before you begin
+
+1. Confirm that the target cluster runs a compatible Alauda Container Platform
+   version and supported Cache E1 or Cache E2 operator versions.
+2. Confirm that every `ZixyGateway` is `Ready` and that no multi-site
+   switchover or site removal is in progress (`SwitchInProgress=False` and
+   `SitesInSync=True`).
+3. Upload and publish the target `zixy-operator` `OperatorBundle` package to
+   the cluster catalog with `violet` before upgrading through OperatorHub.
+4. Check [Release Notes](./release_notes.mdx) for breaking `v1alpha1` schema or
+   default changes, and back up all `ZixyGateway` manifests. Do not export
+   Secret values into an unsecured file.
+5. Verify that gateways run at least 2 replicas on Kubernetes 1.30 or newer (or
+   Kubernetes 1.29 with `PodLifecycleSleepAction`). Because `zixy` does not
+   drain in-flight requests on `SIGTERM`, multi-replica rollouts reduce client
+   disruption.
+
+## Record the current state
+
+Capture the current gateways, operations, custom resource definitions (CRDs),
+and operator Deployment before changing anything:
+
+```bash
+kubectl get zgw -A -o wide
+kubectl get zixygatewayoperation -A
+kubectl get crd \
+  zixygateways.gateway.middleware.alauda.io \
+  zixygatewayoperations.gateway.middleware.alauda.io
+kubectl get deployment -A -l app.kubernetes.io/name=zixy-operator \
+  -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image,AVAILABLE:.status.availableReplicas'
+```
+
+Save all `ZixyGateway` manifests separately from Secrets:
+
+```bash
+kubectl get zgw -A -o yaml > zixygateways-before-upgrade.yaml
+```
+
+## Upgrade with OLM (compatible builds)
+
+Use this workflow when upgrading between schema-compatible OperatorHub builds
+on the `alpha` channel.
+
+<Tabs>
+  <Tab label="Web Console">
+    1. Open **Platform Management** in Alauda Container Platform and switch to
+       the target cluster.
+    2. Navigate to **Marketplace** > **OperatorHub** > **Installed Operators**
+       and select `zixy-system`.
+    3. Open **Alauda Data Services Cache Proxy** and inspect the pending manual
+       upgrade plan.
+    4. Approve the upgrade and wait for the `ClusterServiceVersion` status to
+       return to **Succeeded**.
+
+    For general OperatorHub upgrade approval instructions, see
+    <ExternalSiteLink name="acp" href="extend/operator.html" children="Operator" />.
+  </Tab>
+  <Tab label="CLI">
+    Because `installPlanApproval` is set to `Manual`, inspect the pending
+    `InstallPlan` before approving it:
+
+    ```bash
+    # Locate the latest InstallPlan created by the Subscription
+    kubectl -n zixy-system get subscriptions.operators.coreos.com zixy-operator \
+      -o jsonpath='{.status.installPlanRef.name}{"\n"}'
+
+    # Inspect planned CRD, RBAC, and Deployment updates
+    kubectl -n zixy-system get installplan <install-plan-name> -o yaml
+
+    # Approve the InstallPlan
+    kubectl -n zixy-system patch installplan <install-plan-name> \
+      --type=merge -p '{"spec":{"approved":true}}'
+
+    # Watch the ClusterServiceVersion reach Succeeded
+    kubectl -n zixy-system get csv -w
+    ```
+  </Tab>
+</Tabs>
+
+If the new operator release updates `DEFAULT_GATEWAY_IMAGE`, every
+`ZixyGateway` that omits `spec.image` performs a rolling update
+(`maxUnavailable: 0`, `maxSurge: 1`). Gateways with an explicit `spec.image`
+remain on their pinned image until you update that field.
+
+## Upgrading across breaking alpha builds
+
+<Directive type="warning" title="No conversion webhook or in-place downgrade">
+The current `v1alpha1` API is not backward-compatible with earlier pre-release
+alpha builds. There is no CRD conversion webhook and no in-place downgrade
+path.
+</Directive>
+
+When moving across incompatible pre-GA builds, recreate existing gateways
+against the new CRDs:
+
+1. Back up every `ZixyGateway` manifest with
+   `kubectl get zgw -A -o yaml > zixygateways-before-upgrade.yaml`.
+2. Delete existing `ZixyGateway` resources **before** applying the new CRDs so
+   stale objects do not fail against the updated schema.
+3. If an earlier alpha build installed an operator Deployment with a different
+   selector, delete that old operator Deployment once before redeploying.
+   Current builds use `control-plane: controller-manager` and
+   `app.kubernetes.io/name: zixy-operator`.
+4. Install or approve the new operator release and wait for both CRDs to report
+   `Established`.
+5. Update your saved manifests for the new schema and recreate each
+   `ZixyGateway`:
+   - `frontend.auth.mode` now defaults to `Backend`, so clients must present
+     the backend password whenever the backend has one. Set
+     `frontend.auth.mode: None` explicitly if open client access is required.
+   - Recreating a multi-site gateway clears its previous `status.switchover`
+     owner record. Assign the highest `priority` to the site that should take
+     traffic first.
+
+## Verify the upgrade
+
+Confirm that both CRDs are `Established`, the operator Deployment runs the
+target image, and all gateways return to `Ready`:
+
+```bash
+kubectl wait --for=condition=Established --timeout=120s \
+  crd/zixygateways.gateway.middleware.alauda.io \
+  crd/zixygatewayoperations.gateway.middleware.alauda.io
+kubectl get deployment -A -l app.kubernetes.io/name=zixy-operator \
+  -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image,AVAILABLE:.status.availableReplicas'
+kubectl get zgw -A -o wide
+```
+
+Verify client reads and writes on `<name>:6379`, check `/metrics` on
+`<name>-admin:9736`, and confirm that multi-site gateways report
+`SitesAccepted=True` and `SitesInSync=True`.
+
+## Rollback constraints
+
+Do not roll back the operator image or CRDs independently. A newer controller
+may have written status fields or child-resource settings that an older
+controller cannot handle. Preserve operator logs, Events, backed-up manifests,
+and Subscription status before attempting recovery.

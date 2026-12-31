@@ -1,0 +1,98 @@
+---
+weight: 11
+i18n:
+  title:
+    zh: 发版说明
+title: Release Notes
+---
+
+# Release Notes
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation activeredis */}
+
+Alauda Data Services Cache Proxy is currently in `alpha` (`v0.1.0`, API
+`gateway.middleware.alauda.io/v1alpha1`). No general availability release date
+or long-term support schedule has been established yet.
+
+## Compatibility and support matrix \{#compatibility-and-support-matrix}
+
+The following table lists the verified platform and backend operator pairings
+for the current `v0.1.0` alpha baseline:
+
+| Component | Compatibility | Notes |
+| --- | --- | --- |
+| Alauda Container Platform | `v4.5` (Kubernetes `1.30+`, or `1.29` with `PodLifecycleSleepAction`) | Gateway Pods rely on a 5-second native `preStop` `SleepAction`. |
+| Alauda Data Services Cache E1 (`redis-operator`) | `v5.1.1` or newer recommended | Single-backend and static multi-site work from `v4.0.0+`. Manual switchover and automatic failover require `v5.1.0+` on Redis® server `7.2`. Automatic failback requires unreleased `v5.1.2` or `v5.2.0` carrying ECO-1119 fields. |
+| Alauda Data Services Cache E2 (`valkey-operator`) | `v2.0.0` or newer | Supports Valkey® server `7.2`, `8.1`, and `9.1` for single-backend (`cluster`, `failover`) and static multi-site (`orchestration: None`) gateways. `replica` architecture and orchestrated switchover are unsupported. |
+
+For the full five-tier operator compatibility table, see
+[Install](./installation.mdx). For pre-GA support rules, see
+[Lifecycle Policy](./lifecycle_policy.mdx).
+
+## v0.1.0 (alpha)
+
+This pre-GA baseline bundles `zixy-operator` (`v0.1.0`) and the `zixy` data
+plane (`v1.0.0-beta.652.g8db7a85`). Delivered package image tags and digests
+remain authoritative for exact builds.
+
+### Key capabilities
+
+- Single-backend topology hiding across Cluster, Sentinel, and Standalone
+  backends behind one standalone-looking `<name>:6379` Service.
+- Read-only `instanceRef` resolution for Alauda Data Services Cache E1
+  (`Redis`) and Cache E2 (`Valkey`), plus explicit `mode` and `endpoints` for
+  cross-cluster sites and external Sentinels.
+- Policy-based read routing (`readFrom`, `replicaSelector`, `maxReplicaLag`,
+  `onNoReplica`) and connection pooling (`pooled_shared`, `pooled_dedicated`,
+  `per_client`).
+- Separated client authentication (`Backend` default, `Password`, or `None`)
+  with memory-backed tmpfs credential rendering (`render-config` init
+  container) and independent `config-checksum` and `credential-checksum`
+  rollouts.
+- Multi-site traffic ownership and switchover across 2 to 16 Cache E1 sites
+  (`ActiveActive` mesh and `HotStandby` peerof), coordinated through a
+  compare-and-swap (CAS) decision record in `status.switchover` and auditable
+  `ZixyGatewayOperation` resources.
+- Static multi-site routing (`orchestration: None` with fixed `staticOwner`)
+  for any supported Cache E1 or Cache E2 topology.
+- Dual-stack IPv4 and IPv6 listeners, `amd64` and `arm64` images, and a
+  separate `ClusterIP` admin Service (`<name>-admin`, default port `9736`) with
+  operator-managed `ServiceMonitor`, `PrometheusRule`, and `MonitorDashboard`
+  resources.
+
+### API and operational defaults
+
+- Two namespaced custom resource definitions (CRDs) live in
+  `gateway.middleware.alauda.io/v1alpha1`: `ZixyGateway` (short name `zgw`) and
+  `ZixyGatewayOperation` (short name `zgwop`).
+- `spec.frontend.auth.mode` defaults to `Backend`.
+- `spec.replicas` defaults to `2`, and the operator maintains a
+  PodDisruptionBudget (PDB) whenever `spec.replicas > 1`.
+- `spec.resources.limits.memory` requires at least `480Mi` (default `1Gi`), and
+  worker threads derive automatically from `spec.resources.limits.cpu`.
+- Operator installation supports both the Alauda Container Platform Web Console
+  (`Marketplace` > `OperatorHub`) and the CLI. All gateway and switchover
+  operations are CLI-based.
+
+### Known pre-GA issues and limits
+
+- `ECO-2547`: automatic multi-site failover is disabled by default
+  (`--enable-auto-failover=false`) because failover does not drain in-flight
+  writes. A late write sent to the old owner before failover can overwrite a
+  confirmed write on the new owner when replication reconnects. Manual
+  `Failover` carries the same risk.
+- `ECO-2548`: during a site outage or unplanned failover, active connections
+  can drop, in-flight requests can return `outcome unknown`, and individual
+  requests sent around or after failover can receive no reply. Applications
+  must configure timeouts, reconnect automatically, and retry only idempotent
+  commands.
+- Released Cache E1 `v5.1.0` and `v5.1.1` evaluate to
+  `auto_failback_unsupported`. Automatic failback requires an `active-redis`
+  build carrying ECO-1119 fields (planned for unreleased `v5.1.2` and `v5.2.0`)
+  and at least 2 operator replicas.
+- `HotStandby` (`peerof`) pairs switch manually only. Client and backend TLS,
+  Sentinel authentication, Pub/Sub, `WATCH`, `WAIT`, `MONITOR`, Cluster `SCAN`,
+  and multi-node `KEYS` are unsupported. See
+  [Current Limitations](./limitations.mdx).
+- Breaking changes across pre-GA alpha builds have no CRD conversion webhook
+  and no in-place downgrade path. See [Upgrade](./upgrade.mdx).

@@ -1,0 +1,447 @@
+---
+weight: 40
+i18n:
+  title:
+    zh: 管理站点拓扑变更
+title: Manage site topology changes
+---
+
+# Manage site topology changes
+
+You can change a running `ZixyGateway`'s site topology in place. Supported
+changes include expanding from 1 to 2 or more sites, scaling up to 16 sites,
+removing idle or owner sites, renaming or replacing sites, changing priorities,
+and collapsing back to a single backend. Under `orchestration: Operator`,
+traffic leaves a removed owner before its configuration is dropped. Under
+`orchestration: None`, edits apply through a rolling update without draining.
+
+## Before you begin \{#before-you-begin}
+
+- Confirm `kubectl` access to update `ZixyGateway` in the gateway's namespace
+  and, for manual switchovers, create `ZixyGatewayOperation`.
+- Verify backend prerequisites: every multi-site gateway requires one shared
+  backend username and password across all sites. `orchestration: Operator` also
+  requires Redis® server 7.2, active-redis enabled, a distinct `serviceID`
+  (`0`–`15`) per site, and one replication mode (`ActiveActive` mesh or
+  `HotStandby` peerof).
+- Plan for client reconnects during rollouts: `zixy` does not drain in-flight
+  requests on `SIGTERM`, so run at least 2 replicas (`spec.replicas: 2`) to keep
+  service available during rolling updates.
+
+## How `status.sites` separates edits from live traffic
+
+Gateway configuration, backend credentials, and switchover logic read
+`status.sites` rather than `spec.sites` directly. Each entry in `status.sites`
+has one of three phases:
+
+![Site membership lifecycle and owner-site removal flow showing the Pending, Active, and Removing status.sites state machine, idle versus ActiveActive and HotStandby owner removal branches, and safe topology expansion and collapse transitions](../../assets/site-lifecycle-transitions.svg)
+
+| `status.sites[].phase` | Meaning |
+| --- | --- |
+| `Pending` | Listed in `spec.sites` but not yet in `<name>-config`, waiting on probing, a failed check, or a conflicting site to exit. |
+| `Active` | Included in `<name>-config` and eligible for traffic and switching. |
+| `Removing` | Removed from `spec.sites` (or excluded while collapsing to `spec.backend`). Stays in `<name>-config` while it may serve traffic, and remains in `status.sites` until no Pod uses a config containing it. |
+
+While `status.sites` differs from `spec`, condition `SitesInSync` is `False`.
+Its reason is `SitesNotInSync` for site-level waits, or `FormNotTaken` for
+gateway-wide transitions (`sites` ↔ `backend` or `Operator` ↔ `None`). Each
+pending or removing site's `status.sites[].message` explains what it is waiting
+for.
+
+<Directive type="warning" title="Do not delete backend instances prematurely">
+  Never delete the `Redis` or `Valkey` instance behind a removed site until that
+  site disappears from `status.sites`. Gateway Pods continue using the site
+  until traffic leaves and the replacement rollout finishes. After collapsing to
+  `spec.backend`, `status.sites` clears before the rollout finishes, so also
+  wait until `status.phase` is `Ready`.
+</Directive>
+
+## Add a site mid-flight (2 → 3..16 sites)
+
+On an orchestrated gateway, you can append sites to `spec.sites` (up to 16
+total) while serving traffic.
+
+Start from your live manifest and keep all other fields and existing sites
+unchanged. Use `kubectl apply` only if the gateway was created with it;
+otherwise use `kubectl edit`. This example adds `dc-c` to a 2-site gateway:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: lifecycle-gateway
+  namespace: default
+spec:
+  replicas: 2
+  sites:
+    - name: dc-a
+      priority: 100
+      backend:
+        instanceRef:
+          kind: Redis
+          name: lifecycle-redis-a
+    - name: dc-b
+      priority: 50
+      backend:
+        instanceRef:
+          kind: Redis
+          name: lifecycle-redis-b
+    - name: dc-c
+      priority: 25
+      backend:
+        instanceRef:
+          kind: Redis
+          name: lifecycle-redis-c
+  switchover:
+    orchestration: Operator
+    mode: Manual
+EOF
+```
+
+What happens after the edit:
+
+1. **Admission check (webhooks enabled)**: The update webhook resolves and dials
+   each added site (3-second per-site timeout within a 3.5-second budget). It
+   checks reachability, credentials, Redis server 7.2, active-redis
+   compatibility, unique `serviceID`, and non-overlapping endpoints. Invalid
+   additions are rejected immediately with zero Pod rollouts.
+2. **Reconciliation and rollout**: With or without webhooks, the new site starts
+   as `Pending` in `status.sites` because the reconciler probes independently of
+   the webhook. Once the background probe succeeds, the site moves to `Active`
+   (`SiteAdded` event) and triggers one rolling update to add it to
+   `<name>-config`.
+3. **Unchanged ownership**: Adding a site never moves traffic or consumes a
+   generation, even if its `priority` is higher than the current owner's. New
+   Pods take their generation floor from `startup-intent.json`, start `closed`,
+   and serve only after `zixy-operator` sends the current owner.
+4. **Fault isolation**: An unreachable addition (for example without webhooks)
+   stays `Pending` while existing `Active` sites continue serving and switching.
+
+Inspect per-site adoption state:
+
+```bash
+kubectl -n default get zgw lifecycle-gateway -o jsonpath='{range .status.sites[*]}{.name}{"\t"}{.phase}{"\t"}{.health}{"\t"}{.message}{"\n"}{end}'
+```
+
+## Remove an idle site or the active owner
+
+Part B of the lifecycle diagram above shows the three removal paths: idle site,
+`ActiveActive` owner, and `HotStandby` owner.
+
+### Removing an idle (non-owner) site
+
+When you remove a non-owner site from `spec.sites` and at least two sites
+remain:
+
+1. The site moves to `Removing` (`SiteRemoving` event) and is dropped from the
+   next `<name>-config`.
+2. The Deployment runs one rolling update.
+3. Once every running Pod uses the new config, the site leaves `status.sites`
+   (`SiteRemoved` event) and `SitesInSync` returns to `True`.
+4. No switchover occurs; `owner` and `generation` stay unchanged.
+
+If you restore a `Removing` site to `spec.sites` before it finishes leaving, it
+returns to `Active` (`SiteReturned` event) without a switchover, unless another
+site took its `serviceID`, `priority`, or backend address. If it had already
+left `<name>-config`, one rolling update adds it back.
+
+### Removing the active owner site (`ActiveActive`)
+
+When you remove the active owner on an accepted `ActiveActive` gateway:
+
+1. The owner enters `Removing` in `status.sites` and stays in `<name>-config`
+   until traffic moves off.
+2. `zixy-operator` starts a two-phase planned switch (`Trigger: SiteRemoval`)
+   off the removed owner, **even when `spec.switchover.mode` is `Manual` and
+   `--enable-auto-failover=false`**:
+   - It picks the highest-priority remaining `Active` site that is `Up` across a
+     majority of Pods, out of `maintenance`, and free of `integrityAlarm`.
+   - It waits for any active Deployment rollout to finish (preventing a joining
+     Pod from aborting the switch) and waits for the first probe result of any
+     new or re-addressed site from the same edit.
+   - Setting `spec.switchover.suspend: true` pauses `SiteRemoval` switches and
+     aborts uncommitted attempts.
+   - Failed prechecks retry every `30s`. Aborted switches back off (`1m`, `2m`)
+     and stop after **3 consecutive aborts** (`SiteRemovalStopped` Warning
+     event). Edit `spec` or submit a manual operation to reset
+     `consecutiveAborts`. Track progress in `status.switchover.siteRemoval`
+     (`waiting`, `consecutiveAborts`, `retryAt`).
+3. After the planned switch commits, `zixy-operator` drops the old owner from
+   `<name>-config`, rolls Pods once, and removes the site from `status.sites`
+   once no Pod uses the old config.
+4. **Removed owner is already `Down`**: A planned switch cannot drain a down
+   site. In `Manual` mode, the owner stays `Removing` and prechecks retry every
+   `30s` until it recovers or you run a manual `Failover`. With
+   `effectiveMode: Auto`, automatic failover can also move traffic. `Failover`
+   does not drain in-flight writes (ECO-2547); see
+   [Run manual switchover operations](./20-manual-operations.mdx). Once traffic
+   moves off, the operator finishes the rollout and closes the episode if all
+   departed sites have left `status.sites`.
+
+### Hot Standby owner-removal human gate
+
+`zixy-operator` never moves traffic off the owner automatically when the gateway
+is `HotStandby` (`peerof`), when `architecture` is unsettled or mismatched, or
+when `SitesAccepted` has a contradiction (`ActiveRedisDisabled`,
+`MixedArchitecture`, `ServiceIDConflict`, or `ServiceIDMismatch`). Note that
+`ServiceIDUnknown` on a `Pending` site does not block automatic switching.
+
+In these cases, `SitesInSync` stays `False` and
+`status.switchover.siteRemoval.waiting` reports that a person must switch:
+
+- **Owner reachable**: Submit a manual `Switchover` while replication flows from
+  owner to target, then reverse or remove the link in `redis-operator` after the
+  switch commits. Fix any `SitesAccepted` contradiction first; otherwise
+  `Switchover` fails with `SitesNotAccepted` and only a forced `Failover` with
+  `reason` is accepted.
+- **Owner down**: Fence the old primary, remove or reverse the replication link
+  in `redis-operator`, and submit a manual `Failover`. Add `force: true` and
+  `reason` if `SitesAccepted` has a contradiction. Review the ECO-2547 warning
+  in [Run manual switchover operations](./20-manual-operations.mdx) before
+  failing over.
+
+Once ownership moves off the removed site, the operator finishes the rolling
+update and removes it from `status.sites`.
+
+## Transition between 1, 2, and 3 sites (`spec.backend` ↔ `spec.sites`)
+
+Because `spec.sites` requires at least 2 entries, moving between 1 site and 2+
+sites switches between `spec.backend` and `spec.sites` + `spec.switchover`.
+
+### Expand 1 → 2 sites (`spec.backend` → `spec.sites`)
+
+1. Confirm that the existing backend and new peer meet the prerequisites in
+   [Before you begin](#before-you-begin).
+2. Replace `spec.backend` with `spec.sites` (2 or more entries) and
+   `spec.switchover` in the same edit, because the custom resource definition
+   (CRD) schema forbids setting both. **One entry in `spec.sites` must match the
+   running single backend** by `instanceRef`, or by a shared endpoint and
+   Sentinel `masterName`:
+
+   ```bash
+   kubectl apply -f - <<'EOF'
+   apiVersion: gateway.middleware.alauda.io/v1alpha1
+   kind: ZixyGateway
+   metadata:
+     name: lifecycle-gateway
+     namespace: default
+   spec:
+     replicas: 2
+     sites:
+       - name: dc-a
+         priority: 100
+         backend:
+           instanceRef:
+             kind: Redis
+             name: lifecycle-redis-a
+       - name: dc-b
+         priority: 50
+         backend:
+           instanceRef:
+             kind: Redis
+             name: lifecycle-redis-b
+     switchover:
+       orchestration: Operator
+       mode: Manual
+   EOF
+   ```
+
+3. Under `orchestration: Operator`, the site matching the former `spec.backend`
+   becomes the initial `owner` regardless of `priority`, avoiding a switchover
+   during expansion.
+   - With webhooks enabled, any failing site rejects the update immediately with
+     no status change.
+   - Without webhooks, the gateway stays on the single backend
+     (`SitesInSync=False`, `Reason: FormNotTaken`) until the matching site and
+     at least one other site pass checks. Extra failing sites stay `Pending`
+     (`SitesNotInSync`). If no site matches the running backend, admission warns
+     and the gateway stays on the single backend (`FormNotTaken`).
+4. Under `orchestration: None`, traffic moves to `spec.switchover.staticOwner`
+   in one rolling update without draining.
+
+### Collapse 2 → 1 site (`spec.sites` → `spec.backend`)
+
+1. Remove `spec.sites` and `spec.switchover` and set `spec.backend` to the
+   instance or address of one site currently in use:
+
+   ```bash
+   kubectl apply -f - <<'EOF'
+   apiVersion: gateway.middleware.alauda.io/v1alpha1
+   kind: ZixyGateway
+   metadata:
+     name: lifecycle-gateway
+     namespace: default
+   spec:
+     replicas: 2
+     backend:
+       instanceRef:
+         kind: Redis
+         name: lifecycle-redis-a
+   EOF
+   ```
+
+2. If `spec.backend` matches the current owner, the operator drops the other
+   sites in one rolling update, finishes recorded operation statuses, and clears
+   `status.sites`, `status.switchover`, and multi-site Conditions.
+3. If `spec.backend` matches a non-owner site:
+   - On an accepted `ActiveActive` gateway, `zixy-operator` runs a `SiteRemoval`
+     planned switch to that site first, then collapses.
+   - On `HotStandby` (or an unaccepted relationship), `SitesInSync` reports
+     `False` (`Reason: FormNotTaken`) and waits for a manual `Switchover` or
+     `Failover` to that site. Once it is `owner` in `Serving`, collapse finishes
+     automatically.
+   - Under `orchestration: None`, collapse happens immediately in one rolling
+     update without draining.
+4. If `spec.backend` matches no site in use, the edit is held
+   (`SitesInSync=False`, `Reason: FormNotTaken`) and existing sites keep
+   serving.
+
+### Expand and shrink 2 ↔ 3 sites
+
+Adding a site (`2 → 3`) or removing an idle site (`3 → 2`) triggers one rolling
+update and keeps the current owner. Removing the active owner switches traffic
+first, then rolls Pods to drop it.
+
+### Switch orchestration mode (`Operator` ↔ `None`)
+
+To move from `Operator` to `None`, set `orchestration: None` and
+`staticOwner: <site>`. If `spec.switchover.mode` is `Auto`, change it to
+`Manual` in the same edit (the CRD schema requires `Operator` for `Auto`). If
+`staticOwner` is not the current `owner`, orchestration stays active
+(`SitesInSync=False`, `Reason: FormNotTaken`) until traffic moves to
+`staticOwner` via `SiteRemoval` on `ActiveActive` or a manual switch on
+`HotStandby`. Once `owner == staticOwner` in `Serving`, orchestration turns off
+(`effectiveModeReason: orchestration_none`).
+
+To move from `None` to `Operator`, remove `staticOwner` and set
+`orchestration: Operator`. Orchestration activates only after every site passes
+new-gateway checks (Redis server 7.2, active-redis, `serviceID`, architecture).
+Traffic stays on the former `staticOwner`, and `generation` increments before
+orchestrated decisions start.
+
+## Priority and list-order changes
+
+`spec.sites[].priority` must be unique across all entries and is never inferred
+from YAML list order.
+
+| Change | Switchover | Pod rollout | Effect |
+| --- | :---: | :---: | --- |
+| Reorder `spec.sites` | No | No | Sites render into `<name>-config` sorted by name. |
+| Change `priority` | No | Yes (1 rollout) | Keeps current `owner` and `generation`; updates `<name>-config`. Governs future failover, failback, `SiteRemoval`, and new-gateway initial owner selection. |
+
+## Rename and replace sites
+
+### Renaming a site
+
+Changing a non-owner site's `name` swaps the old and new names in one rolling
+update once checks pass.
+
+For the owner site, the new name stays `Pending` while the old name serves
+traffic. On `ActiveActive`, `zixy-operator` moves traffic to another healthy
+site, then swaps the old name out and the new name in during one rolling update.
+Traffic stays on the site it moved to instead of bouncing back automatically.
+
+### Replacing sites in a single edit
+
+When replacing the owner with a third site (`[A, B]` → `[B, C]`) on an accepted
+`ActiveActive` gateway, `zixy-operator` admits and rolls `C` into
+`<name>-config` first. It then runs one `SiteRemoval` switch from `A` to `C`
+(when `C` outranks `B`) and removes `A`. On `HotStandby`, `C` is added while `A`
+remains owner until you run a manual switch.
+
+Replacing or renaming both sites in one edit works whenever at least one new
+site has a `serviceID` and backend endpoints distinct from the old owner. If a
+new site reuses the departing owner's `priority`, the planner lends it a
+temporary unused priority until the old owner leaves. On accepted `ActiveActive`,
+`SiteRemoval` moves traffic to the new site; on `HotStandby`, new sites are
+added while the old owner serves until you switch manually.
+
+Because `serviceID` and backend endpoints cannot be lent, if every new site
+conflicts with the old owner's `serviceID` or endpoints, `status.sites` reports
+the block. Restore the removed entries or add a temporary third site with its
+own `serviceID` and endpoints.
+
+## Unreachable replacement hold without rollout
+
+Under `orchestration: Operator`, editing an existing site's `backend.endpoints`
+or `backend.instanceRef` is probed before adoption.
+
+If the new address is unreachable or fails active-redis or credential checks,
+the operator holds the edit:
+
+- `SitesInSync` becomes `False` (`Reason: SitesNotInSync`).
+- `status.sites[].message` reports `The new address is not used yet...`.
+- `status.sites` keeps the working endpoints and credential with zero Pod
+  rollouts.
+- Reverting the bad address restores `SitesInSync=True` without rolling Pods.
+
+Replacing the **active owner** site's backend with an unrelated backend that
+shares no address is also held, even if reachable. The site message reads
+`The site takes the traffic and its new backend has no address in common with
+the old one`. Because the site stays in `spec.sites`, `zixy-operator` does not
+start a `SiteRemoval` switch. Run a manual `Switchover` to another site first so
+the operator can adopt the new backend. An unchanged `instanceRef` counts as the
+same backend even if all its addresses change. Switching an active owner
+between explicit `endpoints` (for example `*.svc:26379`) and `instanceRef`
+(resolved without `.svc`) also triggers this hold unless at least one resolved
+address matches verbatim.
+
+Under `orchestration: None`, address edits are not probed and apply directly in
+one rolling update without draining.
+
+## Mixed-architecture admission webhook guard
+
+Under `orchestration: Operator`, the update webhook (`failurePolicy: Ignore`,
+5-second timeout) blocks mismatched replication modes when adding sites to a
+running gateway:
+
+- Adding a `HotStandby` (`peerof`) site to an `ActiveActive` gateway, or an
+  `ActiveActive` (`mesh`) site to a `HotStandby` gateway, fails immediately at
+  admission with zero Pod rollouts. The error reads, for example:
+  `Site "dc-c" is hot standby (peerof) according to its instance, but this gateway is recorded as ActiveActive. Wire the site like the others, or leave it out.`
+  (Sites given by `endpoints` report `according to the site itself`.)
+- Because `failurePolicy` is `Ignore`, if the webhook is unavailable or times
+  out, the edit is stored. The reconciler then keeps the mismatched site
+  `Pending` and omits it from `<name>-config`.
+- The update webhook also rejects changing a settled `sites[].serviceID`, adding
+  an unreachable or unauthenticated site, or adding a site that overlaps
+  endpoints with an existing site (`shares a backend endpoint`).
+- To migrate all sites intentionally between `HotStandby` and `ActiveActive`,
+  rewire every site in `redis-operator` first, then set
+  `spec.switchover.architecture` to the new value. `SitesAccepted` reports
+  `ArchitectureMismatch` until the reconciler re-probes every site and confirms
+  all agree.
+
+## Verify topology transitions
+
+Watch gateway status and rollout progress until the transition completes:
+
+```bash
+kubectl -n default get zgw lifecycle-gateway -o wide -w
+```
+
+Inspect site synchronization, per-site phases, and `siteRemoval` status:
+
+```bash
+kubectl -n default get zgw lifecycle-gateway -o jsonpath='{.status.conditions[?(@.type=="SitesInSync")]}{"\n"}'
+kubectl -n default get zgw lifecycle-gateway -o jsonpath='{range .status.sites[*]}{.name}{"\tphase="}{.phase}{"\tprio="}{.priority}{"\thealth="}{.health}{"\tmsg="}{.message}{"\n"}{end}'
+kubectl -n default get zgw lifecycle-gateway -o jsonpath='{.status.switchover.siteRemoval}{"\n"}'
+```
+
+The transition is complete when:
+
+- **Gateways keeping `spec.sites`**: `SitesInSync` is `True` (`InSync`) and,
+  for orchestrated gateways, `SitesAccepted` is `True` (`Accepted`). Every
+  desired site reports `phase: Active` with an empty `message`, every removed
+  site is gone from `status.sites`, and `status.phase` is `Ready` with all
+  replicas ready.
+- **After collapsing to `spec.backend`**: `status.sites`, `status.switchover`,
+  and multi-site Conditions are absent, `status.backend` names the backend, and
+  `status.phase` is `Ready` with all replicas ready.
+
+## Next steps
+
+- [Multi-site concepts and architectures](./10-concepts-and-architectures.mdx)
+- [Run manual switchover operations](./20-manual-operations.mdx)
+- [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)

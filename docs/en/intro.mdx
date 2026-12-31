@@ -1,0 +1,190 @@
+---
+weight: 10
+i18n:
+  title:
+    zh: 介绍
+  additionalPrompts: |
+    The four paragraphs under the "## Trademarks" heading are required legal
+    notices. Reproduce them in English, verbatim and in the same order, exactly
+    as they appear in the source. Do not translate, reword, shorten, or drop
+    them.
+title: Introduction
+---
+
+# Introduction
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation activeredis */}
+
+Alauda Data Services Cache Proxy deploys and manages `zixy` gateways on Alauda
+Container Platform. It fronts **Alauda Data Services Cache E1** (built on
+Redis® OSS) and **Alauda Data Services Cache E2** (built on Valkey®
+technology). The `zixy-operator` controller reconciles each gateway from
+declarative custom resources and coordinates multi-site traffic ownership.
+
+<Directive type="warning" title="Alpha maturity and supported platform scope">
+Alauda Data Services Cache Proxy supports **Alauda Data Services Cache E1** and
+**Alauda Data Services Cache E2** on Alauda Container Platform only.
+Self-managed or third-party Redis server, Valkey server, and generic Redis
+Serialization Protocol (RESP) deployments are not supported.
+
+This product is currently in `alpha` (`gateway.middleware.alauda.io/v1alpha1`).
+The API can still change before general availability, and automatic multi-site
+failover is disabled by default (`--enable-auto-failover=false`). Review
+[Current Limitations](./limitations.mdx) before deploying workloads.
+</Directive>
+
+Install the operator through the **Alauda Container Platform Web Console**
+(`Marketplace` > `OperatorHub`) or the **CLI**; see
+[Install](./installation.mdx). All `ZixyGateway` lifecycle and multi-site
+switchover operations are CLI-based. Use `kubectl`, `redis-cli`, `valkey-cli`,
+and Kubernetes API automation.
+
+## What Alauda Data Services Cache Proxy does
+
+A `ZixyGateway` exposes one Kubernetes Service (`<name>:6379`) that behaves
+like a standalone RESP server. Behind that Service, the backend can be a
+sharded cluster, a Sentinel-managed primary-replica group, or a standalone
+server. `zixy` handles slot routing, `MOVED` and `ASK` redirections, replica
+read routing, connection pooling, and Sentinel failover tracking.
+
+A `ZixyGateway` can also front 2 to 16 independent backend sites. In steady
+state, traffic goes to a single **owner** site. During a failover, a Pod that
+has not yet received the decision can still send requests to the old owner
+until it acknowledges.
+
+With `orchestration: Operator` (the default), all sites must replicate one
+dataset. `zixy-operator` coordinates planned switchovers, failovers, failbacks,
+and site membership changes through a compare-and-swap (CAS) decision record.
+With `orchestration: None`, traffic stays on a fixed `staticOwner` and nothing
+is switched.
+
+## Custom resources
+
+Alauda Data Services Cache Proxy owns two namespaced custom resource
+definitions (CRDs) in `gateway.middleware.alauda.io/v1alpha1`:
+
+| Kind | Plural / Short name | Purpose |
+| --- | --- | --- |
+| `ZixyGateway` | `zixygateways` / `zgw` | Declares one gateway over a single backend (`spec.backend`) or 2 to 16 sites (`spec.sites` with `spec.switchover`). Also configures authentication, read routing, connection pooling, access, and observability. |
+| `ZixyGatewayOperation` | `zixygatewayoperations` / `zgwop` | Requests one manual action (`Switchover`, `Failover`, `Failback`, `AcceptOwner`, or `ClearIntegrityAlarm`) against a multi-site `ZixyGateway`. Kept separate so switchover access does not grant gateway edit permission. |
+
+See [ZixyGateway](./apis/kubernetes_apis/zixy/zixygateway.mdx) and
+[ZixyGatewayOperation](./apis/kubernetes_apis/zixy/zixygatewayoperation.mdx) for
+the full CRD schemas.
+
+## Supported backends
+
+Alauda Data Services Cache Proxy works exclusively with **Alauda Data Services
+Cache E1** and **Alauda Data Services Cache E2**. Use `instanceRef` for
+backends in the same cluster and namespace. Use `mode` and `endpoints` to
+connect across clusters, such as a remote Cache E1 site, or to a Cache E1 or
+Cache E2 instance with external Sentinels.
+
+| Backend platform | Configuration | Supported topologies | Multi-site switchover |
+| --- | --- | --- | --- |
+| Alauda Data Services Cache E1 (`Redis`, `middleware.alauda.io/v1`) | Same cluster and namespace: `instanceRef: {kind: Redis, name: <name>}`. Cross-cluster or external Sentinel: `mode`, `endpoints`, and optional `credential` Secret. | `cluster`, `sentinel`, `standalone` | Supported for Redis server 7.2 with active-redis in `ActiveActive` (`mesh`) or `HotStandby` (`peerof`) mode. Any topology supports static routing (`orchestration: None`). |
+| Alauda Data Services Cache E2 (`Valkey`, `rds.valkey.buf.red/v1alpha1`) | Same cluster and namespace: `instanceRef: {kind: Valkey, name: <name>}`. Cross-cluster or external Sentinel: `mode`, `endpoints`, and optional `credential` Secret. | `cluster` (mapped to `cluster`), `failover` (mapped to `sentinel`); `replica` is refused | Static routing only (`orchestration: None` with `staticOwner`). Cache E2 has no active-redis replication module. |
+
+For **Alauda Data Services Cache E1**, `redis-operator` `v5.1.1` or newer is
+recommended. Single-backend proxies work with `redis-operator` `v4.0.0` or
+newer, while orchestrated multi-site switchover and automatic failover require
+`v5.1.0` or newer (`v5.1.1` recommended) running Redis server `7.2`. Automatic
+failback requires an `active-redis` build (`redis-modules`) carrying the
+ECO-1119 replication fields, planned for unreleased `v5.1.2` and `v5.2.0`
+releases.
+
+For **Alauda Data Services Cache E2**, use `valkey-operator` `v2.0.0` or newer
+with Valkey server `7.2`, `8.1`, or `9.1`. See the full version compatibility
+table in [Install](./installation.mdx).
+
+Third-party or self-managed Redis server, Valkey server, and generic RESP
+deployments are outside the support scope. Backends with TLS enabled, a
+Sentinel password, or external Sentinels referenced through `instanceRef` are
+refused. See [Current Limitations](./limitations.mdx).
+
+With `instanceRef`, `zixy-operator` reads the backend specification and
+password Secret in read-only mode. It derives stable Kubernetes Service DNS
+names from `redis-operator` or `valkey-operator` naming conventions and never
+mutates backend `Redis`, `ActiveRedisMesh`, `Valkey`, or `User` objects.
+
+## Core capabilities
+
+- Hides Cluster and Sentinel topology behind one `<name>:6379` Service so
+  applications can use a standard standalone RESP client.
+- Routes reads by policy with `readFrom` (default `primary_only`),
+  `replicaSelector` (default `score_based`), `maxReplicaLag` (default `0s`,
+  disabled), and fallback (`fallback_primary` or `error_reply`). See
+  [Configure access, routing, and pooling](./functions/30-access-and-routing.mdx)
+  for current behavior and limits on `nearest`, `least_in_flight`, and
+  `maxReplicaLag`.
+- Multiplexes stateless commands over shared backend connections
+  (`pooled_shared`, default) while isolating blocking commands onto dedicated
+  connections. Also supports `pooled_dedicated` and its alias `per_client`.
+- Separates client authentication (`Backend` default, `Password`, or `None`)
+  from the backend identity. Passwords never enter ConfigMaps or environment
+  variables. At startup, an init container merges mounted Secrets into tmpfs,
+  and a `credential-checksum` annotation rolls Pods on rotation.
+- Coordinates planned switchovers (write hold, drain, replication convergence
+  check, and read barrier before commit) and emergency failovers across 2 to 16
+  sites. Under `orchestration: Operator`, policy updates push live without Pod
+  restarts.
+- Ships images for `amd64` and `arm64`, binding dual-stack `::` (falling back
+  to `0.0.0.0` on IPv4-only kernels) to serve IPv4, IPv6, and dual-stack Pods.
+- Exposes `/metrics`, `/healthz`, and `/readyz` on a separate `ClusterIP` admin
+  Service (`<name>-admin`, default port `9736`), with operator-managed
+  `ServiceMonitor`s, `PrometheusRule`, and dashboards.
+
+## Common use cases
+
+1. Simplify client connectivity by placing `ZixyGateway` in front of a Cluster
+   or Sentinel backend when legacy or mixed-language applications cannot use
+   Cluster-aware or Sentinel-aware client libraries.
+2. Reduce backend connection fan-in by pooling high client connection counts
+   and, with `readFrom` configured, steering read traffic to healthy replicas.
+3. Provide one stable endpoint across multiple Cache E1 sites running Redis
+   server 7.2 with active-redis, combining single-owner routing, convergence
+   gating, and auditable `ZixyGatewayOperation` controls.
+
+## What the operator manages
+
+`zixy-operator` manages gateway Pods, Services, ConfigMaps, operator admin
+token Secrets, PodDisruptionBudgets (PDBs), and multi-site routing decisions.
+It does not provision backends, run backend failovers, take backups, or manage
+cross-datacenter replication links.
+
+`HotStandby` (`peerof`) pairs switch manually only, even when automatic
+failover is enabled. Fencing a failed primary and removing or reversing
+replication links remain manual steps outside the gateway.
+
+Automatic failover is disabled by default (`--enable-auto-failover=false`)
+because failover does not drain in-flight writes (ECO-2547). Review
+[Current Limitations](./limitations.mdx) for unsupported RESP commands
+(including `WATCH`, `WAIT`, Pub/Sub, multi-shard `KEYS`, and Cluster `SCAN`)
+before migrating workloads.
+
+## Next steps
+
+- Follow [Install](./installation.mdx) to deploy `zixy-operator`.
+- Read [Architecture](./architecture.mdx) for the control plane, data plane,
+  credential isolation, and multi-site decision record.
+- Deploy a single-backend gateway with
+  [Create a gateway](./functions/10-create-gateway.mdx), or review multi-site
+  setups in
+  [Multi-site concepts and architectures](./functions/95-multi-site-dr/10-concepts-and-architectures.mdx).
+
+## Trademarks
+
+Redis® is a registered trademark of Redis Ltd. Any rights therein are reserved
+to Redis Ltd. Any use by Alauda is for referential purposes only and does not
+indicate any sponsorship, endorsement or affiliation between Redis Ltd. and
+Alauda.
+
+Alauda is an independent vendor. This product is not affiliated with, endorsed
+by, or sponsored by Redis Ltd. All trademarks are the property of their
+respective owners and are used here for identification purposes only.
+
+Valkey® is a registered trademark of LF Projects, LLC.
+
+Alauda is an independent vendor. This product is not affiliated with, endorsed
+by, or sponsored by LF Projects, LLC. All trademarks are the property of their
+respective owners and are used here for identification purposes only.

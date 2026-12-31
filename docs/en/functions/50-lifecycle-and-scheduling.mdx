@@ -1,0 +1,219 @@
+---
+weight: 50
+i18n:
+  title:
+    zh: 生命周期、扩缩容与调度
+title: Manage lifecycle, scaling, and scheduling
+---
+
+# Manage lifecycle, scaling, and scheduling
+
+{/* cspell:ignore zixy zixygateway zixygateways tmpfs */}
+
+Control gateway replica counts, disruption budgets, Pod placement, container
+security settings, rollout triggers, and deletion behavior on a `ZixyGateway`
+resource.
+
+## Before you begin
+
+- Create a working gateway; see [Create a gateway](./10-create-gateway.mdx).
+- Run Kubernetes 1.30 or newer (or Kubernetes 1.29 with
+  `PodLifecycleSleepAction` enabled) so gateway Pods run their 5-second
+  `preStop` `sleep` hook during updates and node drains.
+- Keep at least `2` replicas for workloads that cannot drop every client
+  connection at once during updates or node maintenance.
+
+## Scale replicas and PodDisruptionBudget
+
+`spec.replicas` defaults to `2` (minimum `1`, maximum `2147483647`). Updating
+`spec.replicas` scales the Deployment in place without changing
+`config-checksum`, `credential-checksum`, or restarting running Pods.
+
+Always change `spec.replicas` on the `ZixyGateway` rather than running
+`kubectl scale` on the Deployment directly, because `zixy-operator` reconciles
+the Deployment back to `spec.replicas`:
+
+```bash
+kubectl -n default patch zgw cluster-gateway --type=merge \
+  -p '{"spec":{"replicas":3}}'
+```
+
+The operator manages a PodDisruptionBudget (PDB) named `<name>` automatically
+from `spec.replicas`:
+
+| `spec.replicas` | PDB state | Disruption rule |
+| --- | --- | --- |
+| `> 1` | Created and reconciled (`<name>`) | `maxUnavailable: 1`, selecting `app.kubernetes.io/name: zixy-gateway` and `app.kubernetes.io/instance: <name>`. |
+| `1` | Deleted if present | No PDB is kept so Kubernetes node drains are not blocked. |
+
+Because the PDB uses `maxUnavailable: 1` rather than a fixed `minAvailable`,
+voluntary disruptions evict at most one Pod at a time whether the gateway runs
+2 replicas or 10.
+
+## Configure Pod scheduling
+
+When `spec.affinity` is omitted, `zixy-operator` adds preferred pod
+anti-affinity (`weight: 100`) on `kubernetes.io/hostname` selecting the
+gateway's Pods. Because the rule is preferred rather than required, Pods still
+schedule on a single-node cluster.
+
+Use `spec.affinity`, `spec.nodeSelector`, and `spec.tolerations` to place
+gateway Pods on dedicated nodes or spread them across zones:
+
+- Setting `spec.affinity` **replaces** the default anti-affinity rather than
+  merging with it. Include a `podAntiAffinity` rule in `spec.affinity` if you
+  still want Pods spread across nodes or topology zones.
+- Custom resource definition (CRD) Common Expression Language (CEL) rules
+  require every preferred scheduling weight to be between `1` and `100`.
+- `spec.nodeSelector` and `spec.tolerations` apply directly to the Deployment
+  Pod template. Editing `affinity`, `nodeSelector`, or `tolerations` triggers a
+  rolling update.
+
+This example places gateway Pods on dedicated cache-proxy nodes and prefers
+spreading across zones and hostnames:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: scheduled-gateway
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-cluster
+  replicas: 3
+  nodeSelector:
+    workload: cache-proxy
+  tolerations:
+    - key: workload
+      operator: Equal
+      value: cache-proxy
+      effect: NoSchedule
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: topology.kubernetes.io/zone
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: zixy-gateway
+                app.kubernetes.io/instance: scheduled-gateway
+        - weight: 50
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: zixy-gateway
+                app.kubernetes.io/instance: scheduled-gateway
+EOF
+```
+
+## Pod security context and hardening (`spec.securityContext`)
+
+Every gateway Pod defaults to these Pod-level security settings:
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `runAsNonRoot` | `true` | Blocks root containers. |
+| `runAsUser` | `65532` | Shared UID for both `render-config` and `gateway`. |
+| `runAsGroup` | `65532` | Shared GID for both containers. |
+| `fsGroup` | `65532` | Volume group ownership. |
+| `seccompProfile.type` | `RuntimeDefault` | Standard runtime seccomp profile. |
+
+If you set `spec.securityContext`, the operator copies your fields and fills in
+any omitted defaults above. `render-config` writes
+`/etc/gateway/runtime/config.json` with mode `0600` into a memory-backed
+`emptyDir` tmpfs. Both containers inherit the same Pod-level UID so `gateway`
+can read that file.
+
+Container-level hardening on both `render-config` and `gateway` is fixed by the
+operator and cannot be relaxed via `spec.securityContext`:
+
+- `allowPrivilegeEscalation: false`
+- `readOnlyRootFilesystem: true`
+- `capabilities.drop: ["ALL"]`
+
+## Images, pull policies, and Pod annotations
+
+Use these Pod-template fields to control container images and custom metadata:
+
+| Field | Default | Behavior |
+| --- | --- | --- |
+| `spec.image` | Operator's `DEFAULT_GATEWAY_IMAGE` | Overrides the `zixy` data-plane image for this gateway. |
+| `spec.imagePullPolicy` | `IfNotPresent` (applied by builder when empty) | Accepts `Always`, `IfNotPresent`, or `Never`. Applies to both `render-config` and `gateway`. |
+| `spec.imagePullSecrets` | Empty | Registry credentials attached to gateway Pods for pulling both the `zixy` image and the operator image used by `render-config`. |
+| `spec.podAnnotations` | Empty | Added to the Pod template. `gateway.middleware.alauda.io/config-checksum` and `gateway.middleware.alauda.io/credential-checksum` are ignored if set here so user annotations cannot block rollouts. |
+
+Editing any of these fields modifies the Deployment Pod template and starts a
+rolling update.
+
+## Rolling updates and shutdown behavior
+
+Every gateway Deployment uses `RollingUpdate` with `maxUnavailable: 0` and
+`maxSurge: 1`. Kubernetes starts each replacement Pod and waits for
+`GET /readyz` to pass before terminating an old Pod.
+
+Each terminating Pod runs a 5-second `preStop` `sleep` hook so Service endpoint
+removal propagates before `SIGTERM` arrives, with
+`terminationGracePeriodSeconds: 30`. On `SIGTERM`, `zixy` closes active client
+connections without draining in-flight requests. Configure clients to reconnect
+automatically; see [Connect applications to a gateway](../how_to/10-connect-clients.mdx)
+and [Current Limitations](../limitations.mdx).
+
+## Delete a gateway safely
+
+`ZixyGateway` uses no finalizers. All generated resources (`Deployment`, client
+and admin `Service`, `ConfigMap`, `PodDisruptionBudget`, optional
+`ServiceMonitor`, and multi-site `<name>-admin-token` / `<name>-startup-intent`)
+carry `ownerReferences`, so Kubernetes garbage collection removes them when you
+delete the `ZixyGateway`:
+
+```bash
+kubectl -n default delete zgw cluster-gateway
+```
+
+Deleting a `ZixyGateway` never deletes or alters the referenced **Alauda Data
+Services Cache E1** (Redis® OSS) or **Alauda Data Services Cache E2** (Valkey®
+technology) instances or your credential Secrets.
+
+<Directive type="warning" title="Deleting a multi-site gateway erases owner history">
+Deleting a multi-site `ZixyGateway` deletes `status.switchover`, including the
+active owner site and generation counter. If you recreate the gateway with the
+same name while old Pods are still terminating, the operator waits
+(`PHASE: Creating`, `SpecAccepted=Unknown` `NotYetApplied`) until every
+predecessor Pod exits. The new gateway then routes traffic to the site with the
+highest `priority`, which may differ from the previous owner. Back up the
+manifest and record `status.switchover.owner` before deleting a multi-site
+gateway, and update `sites[].priority` before recreating if needed.
+</Directive>
+
+For adding or removing sites without deleting the gateway, see
+[Manage site topology changes](./95-multi-site-dr/40-site-lifecycle.mdx).
+
+## Verify scaling and scheduling
+
+1. Check replica readiness, PDB status, and Pod node distribution:
+
+   ```bash
+   kubectl -n default get zgw,pdb scheduled-gateway
+   kubectl -n default get pods -l app.kubernetes.io/instance=scheduled-gateway -o wide
+   ```
+
+2. Inspect the applied security context, annotations, and pull policy on the
+   Deployment:
+
+   ```bash
+   kubectl -n default get deployment scheduled-gateway \
+     -o jsonpath='{.spec.template.spec.securityContext}{"\n"}{.spec.template.metadata.annotations}{"\n"}'
+   ```
+
+3. After deleting a gateway, verify that owned Pods and Services have been
+   garbage-collected:
+
+   ```bash
+   kubectl -n default get deploy,pods,svc,pdb,cm -l app.kubernetes.io/instance=cluster-gateway
+   ```

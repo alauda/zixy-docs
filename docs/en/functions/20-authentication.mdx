@@ -1,0 +1,471 @@
+---
+weight: 20
+i18n:
+  title:
+    zh: 配置认证
+title: Configure authentication
+---
+
+# Configure authentication
+
+{/* cspell:ignore zixy zixygateway zixygateways tmpfs */}
+
+Alauda Data Services Cache Proxy separates client authentication from backend
+identity. Applications authenticate to the gateway on port `6379`. The gateway
+connects to the Cache E1 (Redis® OSS) or Cache E2 (Valkey® technology) backend
+with a separate credential, optionally a dedicated access control list (ACL)
+user.
+
+`zixy-operator` merges credentials inside a Pod-local tmpfs volume through an
+init container. Passwords never appear in ConfigMaps, environment variables, or
+Pod specs.
+
+## Before you begin
+
+- Create every referenced Kubernetes `Secret` in the **same namespace** as the
+  `ZixyGateway`.
+- Run at least `2` replicas (`spec.replicas >= 2`) so password rotations and
+  mode transitions replace Pods one at a time.
+- Use a `zixy` gateway image that supports separated client and backend
+  authentication:
+
+<Directive type="info" title="Gateway image requirement for Backend and Password modes">
+Separated client authentication and backend identity require a `zixy` build
+that honors `auth.service_secret` under `auth.mode: require`. The default
+`zixy` image shipped in this release (`v1.0.0-beta.652.g8db7a85`) meets this
+requirement out of the box.
+
+If you pin an older pre-release `zixy` build through `spec.image` or
+`DEFAULT_GATEWAY_IMAGE`, readiness fails against a password-protected backend
+in `Backend` (the default) or `Password` mode because older builds read
+`auth.service_secret` only under `single_identity`.
+</Directive>
+
+## Authentication modes (`spec.frontend.auth.mode`)
+
+`spec.frontend.auth.mode` controls what clients must present on port `6379`.
+Per-client credential pass-through (`pass_through`) is unsupported: `zixy`
+rejects it at startup, and the `ZixyGateway` custom resource definition (CRD)
+does not expose it.
+
+![Client authentication and backend identity separation showing Backend, Password, and None frontend modes, the zixy authentication gate, single backend service identity derivation for Cache E1 and Cache E2, and live Secret rotation via credential-checksum](../assets/auth-separation-flow.svg)
+
+| `spec.frontend.auth.mode` | Backend has a password | Rendered `zixy` `auth.mode` | Client behavior | `ClientAuthDisabled` Condition |
+| --- | --- | --- | --- | --- |
+| `Backend` (default) | Yes | `require` | Clients authenticate with the backend username and password. | `False` (`ClientPasswordRequired`) |
+| `Backend` (default) | No | `open` | Clients connect without a password. | `True` (`BackendHasNoPassword`) |
+| `Password` | Yes | `require` | Clients authenticate with `spec.frontend.auth.credential`; gateway authenticates to the backend with the backend credential. | `False` (`ClientPasswordRequired`) |
+| `Password` | No | `require` | Clients authenticate with `spec.frontend.auth.credential`; gateway connects to the unauthenticated backend without a backend password. | `False` (`ClientPasswordRequired`) |
+| `None` | Yes | `single_identity` | Clients connect without a password; gateway authenticates to the backend with `auth.service_user` / `auth.service_secret`. | `True` (`AuthModeNone`) |
+| `None` | No | `open` | Clients and backend both connect without a password. | `True` (`AuthModeNone`) |
+
+CRD Common Expression Language (CEL) validation enforces:
+
+- `spec.frontend.auth.credential` is **required** when `spec.frontend.auth.mode`
+  is `Password`.
+- `spec.frontend.auth.credential` is **forbidden** when `spec.frontend.auth.mode`
+  is `Backend` (or omitted) or `None`.
+
+## Credential Secret fields and ACL users
+
+Both `spec.backend.credential` and `spec.frontend.auth.credential` use the same
+`CredentialRef` structure:
+
+| Field | Required | Default | Description |
+| --- | --- | --- | --- |
+| `secretName` | Yes | (required) | Name of a Kubernetes `Secret` in the **same namespace** as the `ZixyGateway`. |
+| `key` | No | `password` | Data key inside the Secret holding the password. |
+| `username` | No | `""` (default user) | Username to authenticate as. |
+
+In `spec.frontend.auth.credential`, `username` is checked only at the gateway.
+All client commands reach the backend under the gateway's single backend
+identity (`auth.service_user` / `auth.service_secret`), so per-user backend ACL
+rules do not apply per client login.
+
+### Default user vs named ACL user
+
+Redis server and Valkey server treat `AUTH <password>`,
+`AUTH default <password>`, and `HELLO 3 AUTH default <password>` as the same
+default account. Because `zixy` matches usernames byte-for-byte,
+`zixy-operator` renders **both** `{user: ""}` and `{user: "default"}` in
+`auth.credentials` whenever `username` is empty (`""`) or `"default"`. Both
+plain-password and ACL-style default logins then work. Any other username (such
+as `web-app`) renders a single `{user: "web-app"}` entry.
+
+### Backend credential inheritance and overrides
+
+When `spec.backend.instanceRef` is set and `spec.backend.credential` is
+omitted, the operator reads the referenced instance's default password Secret:
+
+- For `Redis`, it reads `status.passwordSecretName` first (covering
+  operator-generated Secrets) and falls back to `spec.passwordSecret`, key
+  `password`.
+- For `Valkey`, it locates the default `User` (`valkey.buf.red/v1alpha1`, label
+  `buf.red/name=<instance>`, matching `instanceName`, `arch`, and
+  `username: default`) and selects the last Secret in `spec.passwordSecrets`,
+  key `password`. If no matching `User` exists or `spec.passwordSecrets` is
+  empty, the backend is treated as unauthenticated and `Backend` mode leaves
+  the client listener open.
+
+Set `spec.backend.credential` explicitly to override the derived Secret, for
+example to authenticate the gateway as a dedicated backend ACL user.
+
+In multi-site gateways (`spec.sites`), all sites share one backend identity.
+The operator compares sites by username and password value rather than Secret
+name. A site defined with `endpoints` may omit `credential` to inherit that
+shared credential; see
+[Multi-site concepts and architectures](./95-multi-site-dr/10-concepts-and-architectures.mdx).
+
+### Password value validation
+
+`zixy-operator` validates every referenced Secret entry before updating a Pod
+template, and the `render-config` init container validates it again at startup:
+
+- One trailing newline (`\n`) is stripped so values created with
+  `kubectl create secret --from-file` work as expected. All other whitespace is
+  preserved.
+- Empty values and values containing only `\r` or `\n` are rejected.
+- Values longer than `4096` bytes are rejected.
+- Values must be valid UTF-8 because `zixy`'s runtime configuration is JSON.
+
+If the backend Secret (from `spec.backend.credential` or
+`spec.backend.instanceRef`) or `spec.frontend.auth.credential` is missing or
+invalid during reconciliation, running Pods stay untouched. The operator sets
+`SpecAccepted=False` (`CredentialMissing`) and names the Secret and key in
+`status.message`.
+
+On a running multi-site gateway, a missing or invalid **site backend** Secret
+leaves `SpecAccepted=True`. Instead, the operator reports the error in
+`status.sites[].message`, sets `SitesInSync=False`, and updates
+`status.message` if no site retains a readable Secret with the shared login.
+With admission webhooks enabled, creating a new gateway with a missing or
+invalid Secret is refused before any status is written.
+
+## Configuration examples
+
+### Default `Backend` mode (same login as the backend)
+
+Omitting `spec.frontend.auth` (or writing `mode: Backend`) lets applications
+already using the backend login switch to `<name>:6379` without changing
+credentials. Applications connecting with a different backend ACL user receive
+`WRONGPASS`.
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: app-cache
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-redis
+  frontend:
+    auth:
+      mode: Backend
+  replicas: 2
+EOF
+```
+
+### Dedicated client credential (`Password` mode)
+
+Give clients a dedicated password and optional gateway login username
+independent of the backend Secret. Updating `app-cache` from the example above
+changes only client authentication while keeping the `my-redis` backend:
+
+```bash
+kubectl -n default create secret generic app-cache-clients \
+  --from-literal=client-password='<client-password>'
+```
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: app-cache
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-redis
+  frontend:
+    auth:
+      mode: Password
+      credential:
+        secretName: app-cache-clients
+        key: client-password
+        username: web-app
+  replicas: 2
+EOF
+```
+
+Clients now authenticate with `AUTH web-app <client-password>` or
+`HELLO 3 AUTH web-app <client-password>`. Gateway Pods still connect to
+`my-redis` using the instance's own Secret (or, for `Valkey`, its default
+`User` password if configured).
+
+### Unauthenticated client listener (`None` mode)
+
+To accept unauthenticated clients in front of an authenticated backend, set
+`spec.frontend.auth.mode: None` explicitly. Create the Secret holding the
+password for backend ACL user `gateway-svc` first:
+
+```bash
+kubectl -n default create secret generic external-backend-auth \
+  --from-literal=password='<backend-password>'
+```
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: internal-open-cache
+  namespace: default
+spec:
+  backend:
+    mode: standalone
+    endpoints:
+      - cache-primary.example.svc:6379
+    credential:
+      secretName: external-backend-auth
+      key: password
+      username: gateway-svc
+  frontend:
+    auth:
+      mode: None
+  replicas: 2
+EOF
+```
+
+<Directive type="warning" title="Restrict network access when using mode: None">
+With `spec.frontend.auth.mode: None`, any workload that can reach `<name>:6379`
+can read and write backend data without authenticating. Restrict traffic with a
+Kubernetes `NetworkPolicy` and keep `spec.access.serviceType: ClusterIP`.
+</Directive>
+
+## How credentials reach gateway Pods
+
+`zixy` reads one JSON config file (`argv[1]`) containing inline
+`auth.service_secret` and `auth.credentials[].secret` fields, with no external
+file or environment-variable indirection. To keep passwords out of ConfigMaps
+and Pod specs, `zixy-operator` injects them at Pod startup:
+
+1. Write the credential-free template (`<name>-config`). The operator writes
+   `config.json` with `auth.mode`, `auth.service_user`, and
+   `auth.credentials[].user`. It leaves every `auth.credentials[].secret` as
+   `""` and omits `auth.service_secret`. (`auth.service_user` is omitted when
+   backend `username` is empty, and written explicitly for `username: default`.)
+   Neither passwords nor Secret names appear in the ConfigMap.
+2. Mount only the configured Secret keys read-only (`defaultMode: 0400`) via
+   `items` projection:
+
+   - Backend credential at `/etc/gateway/backend-credential/<key>`
+   - Frontend credential at `/etc/gateway/frontend-credential/<key>`
+
+   In `Backend` mode, or whenever backend and frontend point to the same Secret
+   and key, the operator mounts that Secret once. Both
+   `--backend-credential-file` and `--frontend-credential-file` receive that
+   path so both sides read the exact same revision.
+3. Merge credentials in memory (`render-config` init container). The init
+   container runs `/manager render` against `/etc/gateway/config/config.json`
+   and the mounted Secret files. It parses the JSON structurally and injects
+   the passwords, escaping quotes and backslashes and aborting if config and
+   mounted files disagree. It then atomically writes
+   `/etc/gateway/runtime/config.json` (mode `0600`) to a memory-backed
+   `emptyDir` (`medium: Memory`, `sizeLimit: 1Mi`).
+4. Start `zixy` under hardened container settings. At the Pod level, the
+   operator defaults to `runAsNonRoot: true`, UID `65532`, GID `65532`, FSGroup
+   `65532`, and `RuntimeDefault` seccomp. (`spec.securityContext` can override
+   these defaults; both containers share the same UID so `gateway` can read the
+   `0600` file.) Both `render-config` and `gateway` enforce
+   `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, and
+   `capabilities.drop: ["ALL"]`. The `gateway` container starts
+   `zixy /etc/gateway/runtime/config.json` with the tmpfs mounted read-only, so
+   the merged file never touches node disk and disappears when the Pod stops.
+
+## Checksums and live password rotation
+
+Rotating a password leaves `<name>-config` byte-identical because the ConfigMap
+holds no secrets. Because `zixy` reads its configuration only at startup, the
+Pod template carries two independent annotations, each holding the first 32
+hexadecimal characters of a SHA-256 digest:
+
+| Pod template annotation | Computed from | Triggers rollout when |
+| --- | --- | --- |
+| `gateway.middleware.alauda.io/config-checksum` | Contents of `<name>-config` (`config.json`) | Gateway topology, endpoints, routing, pool, frontend limits, observability port, rendered `auth.mode`, or rendered usernames change. |
+| `gateway.middleware.alauda.io/credential-checksum` | Name, key, and value of each mounted Secret entry | A mounted password value, Secret name, or Secret key changes. |
+
+Key properties of `credential-checksum`:
+
+- The operator watches Secrets for data changes only; metadata-only updates
+  (labels, annotations, periodic resyncs) do not trigger reconciliations.
+- Only the **mounted keys** enter `credential-checksum`. Editing an unrelated
+  key in a shared Secret leaves `credential-checksum` unchanged and does not
+  roll gateway Pods.
+- Entries in `spec.podAnnotations` cannot override either checksum annotation.
+
+### Rotate a client password (`mode: Password`)
+
+Update the frontend Secret's data key in place:
+
+```bash
+kubectl -n default create secret generic app-cache-clients \
+  --from-literal=client-password='<new-client-password>' \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+The operator detects the data change, updates
+`gateway.middleware.alauda.io/credential-checksum`, leaves
+`gateway.middleware.alauda.io/config-checksum` unchanged, and rolls the
+Deployment (`maxUnavailable: 0`, `maxSurge: 1`). During the rollout, old Pods
+accept only the old password and new Pods accept only the new password, so
+logins can return `WRONGPASS` until old Pods exit. Terminating Pods also close
+connections after the 5-second `preStop` sleep without draining. Configure
+clients to retry authentication and reconnect, or use a maintenance window.
+
+### Rotate a backend password
+
+Under the default `Backend` mode, rotating the backend password also changes
+the client password. Coordinate the client update, or switch to `Password` mode
+first to rotate client and backend passwords separately. If the backend accepts
+only one password at a time, existing gateway Pods keep the old password and
+cannot open new backend connections until replaced.
+
+The numbered steps below apply to a single-backend gateway (`spec.backend`). On
+a multi-site gateway (`spec.sites`), all sites share one backend login, so
+rotate every site together:
+
+- Add the new password on every site while the old password stays valid.
+- Update every site's Secret.
+- Remove the old password only after `SitesInSync` is `True`, the rollout
+  finishes, and no old Pods remain.
+
+Do not rely on `credential-checksum` alone on a multi-site gateway. If only a
+non-owner site's mounted Secret changes, the operator switches the mount to
+another site's Secret that still holds the old password.
+
+For a single-backend gateway:
+
+1. Update the password on the backend instance (or its Secret/ACL account).
+   - For `Valkey` (`User.spec.passwordSecrets`), append the new Secret as the
+     **last** entry. `zixy-operator` reads only the last entry, so putting the
+     new Secret first does not start a rollout. Removing the old entry early
+     invalidates running Pods.
+   - On backends that accept multiple active passwords, add the new password
+     before removing the old one so running Pods keep authenticating while new
+     Pods start.
+2. If you set `spec.backend.credential`, update that Secret with the new
+   password. For a password derived from `instanceRef`, no gateway edit is
+   needed. `zixy-operator` recomputes `credential-checksum` and rolls the
+   Deployment automatically.
+3. Confirm that `gateway.middleware.alauda.io/credential-checksum` changed on
+   the Deployment, then wait for
+   `kubectl -n <namespace> rollout status deployment/<name>` to finish. Verify
+   no old Pods remain before removing the previous password from the backend.
+
+## Live authentication mode transitions
+
+Whether editing `spec.frontend.auth` updates `config-checksum`,
+`credential-checksum`, or rolls Pods depends on whether the rendered `auth`
+block and Secret mounts change:
+
+| Transition | `config-checksum` changes? | `credential-checksum` changes? | Rolls Pods? |
+| --- | --- | --- | --- |
+| `Backend` ↔ `Password` (same username, backend has a password) | No (identical `require` block) | **Yes** (when Secret name/key/value differs) | **Yes**, unless `Password` names the same Secret and key as the backend |
+| `Backend` ↔ `Password` (backend has **no** password) | **Yes** (`open` ↔ `require`) | **Yes** | **Yes** |
+| `None` ↔ `Backend` (backend has **no** password) | No (both render `open`) | No (no mounts) | **No** |
+| Client `username` `""` ↔ `"default"` | No (both render `""` and `"default"`) | No | **No** |
+| `None` ↔ `Backend` (backend has a password), `None` ↔ `Password`, or changing to a different named user | **Yes** | When mounted Secret entries change | **Yes** |
+
+Any mode change that rolls Pods affects clients like a password rotation. Old
+and new Pods enforce different rules until the rollout completes, and
+terminating Pods close connections after the 5-second `preStop` sleep without
+draining. After switching to `None`, remove passwords from client configs
+because `zixy` rejects `AUTH` with
+`ERR Client sent AUTH, but no password is set`.
+
+When you switch from an open listener (`None`, or `Backend` without a backend
+password) to an authenticated one (`Backend` with a password, or `Password`),
+Deployment readiness alone is not enough. The operator inspects every live
+Pod's init container arguments:
+
+- While any non-terminated Pod still serves without a client password,
+  `ClientAuthDisabled` stays `True` (`RolloutInProgress`). This includes Pods
+  in their 5-second `preStop` sleep and stalled rollouts where new Pods fail
+  readiness.
+- `ClientAuthDisabled` transitions to `False` (`ClientPasswordRequired`) only
+  after every unauthenticated Pod's containers have exited.
+- If the stricter spec is rejected (`SpecAccepted=False`, such as a missing
+  client Secret), the gateway keeps running the last accepted spec.
+  `ClientAuthDisabled` stays `True` (`AuthModeNone` or `BackendHasNoPassword`)
+  until you fix the spec.
+- If reconciliation cannot render the current spec (for example, while a
+  multi-site decision record is `Unconfirmed`) and running Pods still allow
+  unauthenticated clients, `ClientAuthDisabled` reports `True`
+  (`PodsWithoutClientPassword`). That reason is written only when the Condition
+  was not already `True`, such as after status loss; otherwise the existing
+  reason stays.
+- Rotating between two settings that both require a client password keeps
+  `ClientAuthDisabled=False` (`ClientPasswordRequired`) throughout the rollout.
+
+## Verify authentication and rotation
+
+1. Confirm that no password leaked into `<name>-config`:
+
+   ```bash
+   kubectl -n default get configmap app-cache-config \
+     -o jsonpath='{.data.config\.json}{"\n"}'
+   ```
+
+   Verify that `auth.service_secret` is omitted and every entry in
+   `auth.credentials` has `"secret": ""`.
+
+2. Inspect both checksum annotations on the Deployment Pod template:
+
+   ```bash
+   kubectl -n default get deployment app-cache \
+     -o jsonpath='{.spec.template.metadata.annotations}{"\n"}'
+   ```
+
+   After rotating a Secret value, confirm that
+   `gateway.middleware.alauda.io/credential-checksum` changed while
+   `gateway.middleware.alauda.io/config-checksum` stayed identical.
+
+3. Check `ClientAuthDisabled` and `SpecAccepted` Conditions:
+
+   ```bash
+   kubectl -n default get zgw app-cache \
+     -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
+   ```
+
+4. Confirm both client authentication enforcement and backend authentication
+   against `<name>:6379`. Use a `SET`/`GET` pair in addition to `PING`, because
+   `zixy` answers `PING` locally:
+
+   ```bash
+   # Without credentials (should return NOAUTH when mode is Backend with password or Password)
+   kubectl -n default run zixy-auth-check --rm -it --restart=Never \
+     --image=<redis-or-valkey-cli-image> -- \
+     redis-cli -h app-cache -p 6379 PING
+
+   # Backend mode example (default user): verify both client and backend authentication
+   kubectl -n default run zixy-auth-check --rm -it --restart=Never \
+     --image=<redis-or-valkey-cli-image> -- \
+     redis-cli -h app-cache -p 6379 --askpass SET zixy:auth:check ok
+   kubectl -n default run zixy-auth-check --rm -it --restart=Never \
+     --image=<redis-or-valkey-cli-image> -- \
+     redis-cli -h app-cache -p 6379 --askpass GET zixy:auth:check
+
+   # Password mode example (named gateway user web-app): verify both client and backend authentication
+   kubectl -n default run zixy-auth-check --rm -it --restart=Never \
+     --image=<redis-or-valkey-cli-image> -- \
+     redis-cli -h app-cache -p 6379 --user web-app --askpass SET zixy:auth:check ok
+   kubectl -n default run zixy-auth-check --rm -it --restart=Never \
+     --image=<redis-or-valkey-cli-image> -- \
+     redis-cli -h app-cache -p 6379 --user web-app --askpass GET zixy:auth:check
+   ```

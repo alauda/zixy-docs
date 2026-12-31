@@ -1,0 +1,502 @@
+---
+weight: 20
+i18n:
+  title:
+    zh: 执行手动切换操作
+title: Run manual switchover operations
+---
+
+# Run manual switchover operations
+
+Run manual multi-site transitions by creating a `ZixyGatewayOperation` resource
+in `gateway.middleware.alauda.io/v1alpha1` in the same namespace as the target
+`ZixyGateway`. Each operation checks explicit owner and generation
+preconditions, runs once, and reflects status from the gateway's decision
+record. Finished operations are deleted automatically after `--operation-ttl`
+(default `168h`, or 7 days, from `status.finishedAt`; `0` keeps them).
+
+## Before you begin
+
+- Confirm the target `ZixyGateway` uses `spec.switchover.orchestration: Operator`.
+  Single-backend gateways and `orchestration: None` gateways reject all
+  operations: webhooks deny them at creation, and the reconciler marks them
+  `Refused` (`NotOrchestrated`).
+- Check the gateway's current `OWNER`, `GEN`, and `SWITCH` columns right before
+  creating an operation:
+
+  ```bash
+  kubectl -n <namespace> get zgw <gateway-name>
+  ```
+
+- On `HotStandby` (`peerof`) gateways, coordinate replication in
+  `redis-operator`:
+  - Before a planned `Switchover`, keep replication flowing from the current
+    owner to the target so the convergence gate can verify catch-up. Reverse or
+    remove the replication link **after** the switch succeeds.
+  - Before an emergency `Failover`, fence the failed primary and remove or
+    reverse the replication link first, then submit `Failover`.
+
+<Directive type="warning" title="Failover does not drain in-flight writes">
+  `Failover` switches routing immediately without holding or draining client
+  writes. Unreplicated writes on the old owner are absent on the new owner. A
+  write sent just before failover can also reach the old owner late and
+  overwrite a confirmed write on the new owner once replication resumes (known
+  defect ECO-2547). Use planned `Switchover` whenever the current owner is
+  reachable.
+</Directive>
+
+## RBAC separation
+
+`ZixyGatewayOperation` is a separate custom resource definition (CRD) so cluster
+administrators can grant switchover rights without granting permission to edit
+gateway topology or credentials. Installation creates three ClusterRoles
+prefixed with `zixy-operator-`:
+
+| ClusterRole | `ZixyGateway` permissions | `ZixyGatewayOperation` permissions | Default Alauda Container Platform role aggregation |
+| --- | --- | --- | --- |
+| `zixy-operator-zixygateway-viewer-role` | `get`, `list`, `watch` (`status`: `get`) | `get`, `list`, `watch` (`status`: `get`) | `platform-auditor`, `namespace-developer` |
+| `zixy-operator-zixygateway-editor-role` | `create`, `delete`, `get`, `list`, `patch`, `update`, `watch` (`status`: `get`) | `get`, `list`, `watch` (`status`: `get`) | `platform-admin`, `cluster-admin`, `project-admin`, `namespace-admin` |
+| `zixy-operator-zixygatewayoperation-operator-role` | `get`, `list`, `watch` (`status`: `get`) | `create`, `get`, `list`, `patch`, `update`, `watch` (`status`: `get`; no `delete`) | `platform-admin`, `cluster-admin`, `project-admin`, `namespace-admin` |
+
+Note two limits of this role split:
+
+- Platform administrator roles aggregate both write ClusterRoles by default.
+  Separation takes effect only when you bind
+  `zixy-operator-zixygateway-editor-role` and
+  `zixy-operator-zixygatewayoperation-operator-role` to different users or
+  groups.
+- `delete` is omitted from the operator role because deleting an operation does
+  not abort a running switch; only setting `spec.cancel: true` does. A principal
+  who can edit `ZixyGateway` can still move traffic indirectly by removing the
+  active owner from `spec.sites`.
+
+## Operation types and required fields
+
+`spec` is **immutable** after creation except `spec.cancel`, which can move only
+from `false` to `true`.
+
+Every operation requires `spec.gatewayRef.name`, `spec.type`, and
+`spec.expectedGeneration`. Other fields depend on `spec.type`:
+
+| `spec.type` | Purpose | `from` | `to` | `site` | `reason` | Consumes generation |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| `Switchover` | Planned two-phase switch with write hold, drain, convergence gate, and read barrier. | Required | Required | Forbidden | Optional (required if `force: true`) | Yes |
+| `Failover` | Immediate single-phase switch away from a failed site. Preempts in-progress switches. | Required | Required | Forbidden | Optional (required if `force: true`) | Yes |
+| `Failback` | Planned two-phase return after a failover episode. | Required | Optional | Forbidden | Optional (required if `force: true`) | Yes |
+| `AcceptOwner` | Closes an open failover episode and failback latches while keeping the current owner; also resolves `phase: Unconfirmed`. | Required | Forbidden | Forbidden | Optional | No in `Serving`; Yes in `Unconfirmed` |
+| `ClearIntegrityAlarm` | Broadcasts alarm clear for one site across all gateway Pods after data verification. | Forbidden | Forbidden | Required | Required (non-empty) | No |
+
+### Preconditions and safety fields
+
+- `spec.gatewayRef.name` and `spec.gatewayRef.uid`: identify the `ZixyGateway`
+  in the same namespace. When webhooks are enabled, `gatewayRef.uid` is filled
+  on creation and preserved on `kubectl replace`. This stops an operation
+  restored from backup from running against a recreated gateway of the same name
+  (`GatewayReplaced`).
+- `spec.from` and `spec.expectedGeneration` (minimum `1`): match the `OWNER` and
+  `GEN` you observed. If the gateway has moved on, the operation is rejected
+  with `OwnerMismatch` or `StaleGeneration`, and the message reports the current
+  owner and generation. Every switch attempt consumes a generation, so replaying
+  an old switch manifest fails. `ClearIntegrityAlarm` and operations refused
+  before starting (such as `PrecheckFailed`) do not consume a generation; never
+  keep a `ClearIntegrityAlarm` manifest in GitOps or re-apply it.
+- Replacing a committing `Failover`: if a `Failover` is already in `Committing`,
+  set `expectedGeneration` to `status.switchover.attempt.generation` instead of
+  `status.switchover.generation`.
+- Admission vs reconciler refusals: with webhooks enabled (`--enable-webhooks`
+  defaults to `true`), failed preconditions are rejected at `kubectl apply` and
+  no object or `status.reason` is created. `status.phase: Refused` appears when
+  webhooks are off or unavailable, when gateway state changes after admission,
+  or for reconciler-only checks. Reconciler-only checks cover Pod-backed checks
+  (`PrecheckFailed`, `GatewayNotReady`, `IntegrityAlarm`), `SitesNotAccepted`,
+  and `NoOpenEpisode`. Always check `status.phase` after `kubectl apply`.
+- `spec.force` (default `false`): requires a non-empty `spec.reason` on
+  `Switchover`, `Failover`, and `Failback`. It bypasses a target's
+  `integrityAlarm` on all three switches and allows `Failover` past
+  `SitesNotAccepted` contradictions. **`force: true` never bypasses the
+  convergence precheck, convergence gate, or read barrier of a planned switch.**
+- `spec.startDeadlineSeconds` (default `300`, minimum `1`): if the operator does
+  not accept the operation within this window from `metadata.creationTimestamp`,
+  it ends as `Expired` (`StartDeadlineExceeded`). This stops operations created
+  during an operator outage from executing hours later.
+- `spec.cancel` (default `false`): aborts an operation while it is `Pending`,
+  waiting in `acceptedOperation`, or `Running` with `SWITCH` at `Preparing` or
+  `Gated`. Once `SWITCH` enters `Committing`, cancellation is too late (status
+  notes `; cancel came too late`).
+
+## Operation lifecycle and concurrency
+
+Every `ZixyGatewayOperation` starts in `status.phase: Pending`. An accepted
+switch or alarm clear moves through `Running` to a terminal phase. Operations
+refused on submission, expired, or cancelled while pending move directly from
+`Pending` to a terminal phase, as does `AcceptOwner` in `Serving`. An operation
+waiting in `acceptedOperation` shows `Running` first, even if it is refused when
+its turn arrives.
+
+| Terminal phase | Meaning |
+| --- | --- |
+| `Succeeded` | Completed its action (`Committed`, `FailedOver`, `OwnerAccepted`, or `IntegrityAlarmCleared`). |
+| `Aborted` | Cancelled, or accepted without completing (`Cancelled`, `AttemptAborted`, `ClearIncomplete`, `OutcomeUnknown`, `NotOrchestrated`, `OwnerUnconfirmed`, or `GatewayNotFound` if deleted while running). |
+| `Refused` | A precondition or guard failed on submission or when starting from `acceptedOperation` (or `GatewayNotFound` while pending). |
+| `Superseded` | Replaced by a later `Failover` (`ReplacedByFailover`) before completing. |
+| `Expired` | Not accepted before `startDeadlineSeconds` elapsed (`StartDeadlineExceeded`). |
+
+Concurrency rules when another attempt is active:
+
+- A second manual `Switchover` or `Failback` is refused immediately with
+  `OperationInProgress`; operations are never queued.
+- A manual `Switchover` or `Failback` submitted during an undecided
+  (`Preparing` or `Gated`) automatic or `SiteRemoval` attempt enters
+  `status.switchover.acceptedOperation` (`Reason: WaitingForAbort`). The
+  operator aborts the automatic attempt and starts the manual operation once the
+  abort completes. If the automatic attempt is already `Committing`, the manual
+  operation is refused (`AttemptCommitting`).
+- A manual `Failover` preempts any in-progress attempt or waiting
+  `acceptedOperation` (phase `Superseded`, reason `ReplacedByFailover`), except
+  a failover already committing to the same target (`OperationInProgress`).
+- `AcceptOwner` and `ClearIntegrityAlarm` require `phase: Serving` with nothing
+  waiting; otherwise they fail with `OperationInProgress`. In `phase:
+  Unconfirmed`, `AcceptOwner` is the only accepted operation, and every other
+  type fails with `OwnerUnconfirmed`.
+
+## Execute a planned `Switchover`
+
+A planned switchover follows a two-phase protocol without rolling gateway Pods:
+
+![Planned Switchover and Failback two-phase sequence diagram covering read-only precheck, Preparing write hold and drain, abort path on timeout or cancel, Gated read barrier and final gate, CAS Committing, Serving, async postCommitCheck, and high-RTT timeout rules](../../assets/planned-switchover-sequence.svg)
+
+1. **Preconditions**: Every active Pod (including terminating Pods with running
+   containers) must be `open` on the current `owner` and `generation`. The
+   operator pins their `(pod, uid, bootID)` identities in
+   `status.switchover.participants`. If a new Pod joins or a pinned participant
+   restarts mid-attempt, the switch aborts safely.
+2. **Convergence precheck** (`status.switchover.lastPrecheck`): Before holding
+   writes, the alphabetically first participant runs a read-only `precheck`. It
+   verifies that replication from `from` to `to` is streaming and catches up to
+   the owner's position within `timeouts.gate` (default `2s`). If this fails,
+   the operation is refused (`PrecheckFailed`) with zero write interruption.
+3. **Prepare and drain (`Preparing`)**: `zixy` holds incoming writes up to
+   `timeouts.hold` (default `10s`; `holdLimits` defaults to `4096` clients and
+   `64Mi` per worker) and drains in-flight commands within `timeouts.drain`
+   (default `5s`). Held writes continue on the decided owner once the switch
+   finishes. Requests exceeding `timeouts.hold` or `holdLimits` fail with
+   `site switchover in progress (not executed; safe to retry)`. Set client read
+   and command timeouts above `timeouts.hold`. When inter-site round-trip time
+   (RTT) is around `200ms` or higher, increase `spec.switchover.timeouts`
+   together while keeping `drain + gate + readBarrier < hold <= maxPrepare`.
+4. **Convergence gate**: The designated participant records per-shard freeze
+   offsets on the old owner and polls the target at `timeouts.gatePollInterval`
+   (default `100ms`, up to `timeouts.gate`, default `2s`) until target
+   watermarks reach the freeze points.
+5. **Read barrier and final check (`Gated`)**: `zixy` holds reads as well and
+   waits up to `timeouts.readBarrier` (default `2s`) for in-flight replies.
+   Clients still waiting after that timeout are disconnected
+   (`zixy_switch_read_barrier_closed_total`). `zixy` then runs the final gate
+   check. `zixy-operator` records target shard identities (`runID`,
+   `masterReplID`, `role`, `layoutDigest`, `layoutSlots`, `layoutMigrating`) and
+   freeze watermarks in `status.switchover.watermark`.
+6. **Commit (`Committing`)**: The operator saves `Committing` with
+   compare-and-swap (CAS) and delivers `commit` to every non-terminated Pod
+   until all acknowledge. It then transitions back to `Serving` and updates
+   `<name>-startup-intent`.
+7. **Post-commit identity check (`postCommitCheck`)**: After publishing the new
+   owner, the designated participant re-reads target shard identities. It
+   reports `Match`, `Mismatch` (Warning event `PostCommitCheckMismatch`), or
+   `Unreadable` (when primaries cannot be read within the gate timeout or that
+   Pod exits first). This verdict is informational and never rolls back routing.
+   It can appear shortly after `Succeeded` in
+   `status.switchover.lastSwitch.postCommitCheck`, `status.switchover.history`,
+   and `ZixyGatewayOperation.status.postCommitCheck`.
+
+Submit and watch a planned switchover (you can also use the short name `zgwop`
+instead of `zixygatewayoperation`):
+
+```bash
+kubectl -n default get zgw orders-gateway
+
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGatewayOperation
+metadata:
+  name: switch-to-dc-b-01
+  namespace: default
+spec:
+  gatewayRef:
+    name: orders-gateway
+  type: Switchover
+  from: dc-a
+  to: dc-b
+  expectedGeneration: 1
+  reason: planned datacenter maintenance
+EOF
+
+kubectl -n default get zixygatewayoperation switch-to-dc-b-01 -w
+```
+
+### Cancel an in-progress operation
+
+Patch `spec.cancel` to `true` while the operation is `Pending`, waiting in
+`acceptedOperation` (`Reason: WaitingForAbort`), or `Running` with `SWITCH` at
+`Preparing` or `Gated`:
+
+```bash
+kubectl -n default patch zixygatewayoperation switch-to-dc-b-01 \
+  --type=merge -p '{"spec":{"cancel":true}}'
+```
+
+- Cancelled while `Pending`: the operation ends as `Aborted`
+  (`Reason: Cancelled`) and `GEN` does not change.
+- Cancelled while waiting in `acceptedOperation`: the operation ends the same
+  way, but the preempted automatic attempt still aborts and increments `GEN`.
+  Read `GEN` again before creating another operation.
+- Cancelled after an attempt starts and before `Committing`: the operator aborts
+  the attempt, releases held writes back to the original owner, increments
+  `generation`, and marks the operation `Aborted` (`Reason: Cancelled`).
+
+## Execute an emergency `Failover`
+
+Use `Failover` when the current owner site has failed and cannot drain.
+
+![Emergency Failover sequence and Failover Episode lifecycle showing immediate single-phase failover delivery, late-acknowledgement tracking, ECO-2547 and ECO-2548 client impact, forward and reverse-sync checks, FailbackReady, and closure via Failback or AcceptOwner](../../assets/failover-and-episode-lifecycle.svg)
+
+If `SitesAccepted` reports a contradiction (`ActiveRedisDisabled`,
+`MixedArchitecture`, `ServiceIDConflict`, or `ServiceIDMismatch`), only a
+`Failover` with `force: true` and a non-empty `reason` is accepted (emitting
+Warning event `SitesCheckSkipped`). If only the target site's `integrityAlarm`
+is set, any forced switch (`Switchover`, `Failover`, or `Failback`) with a
+non-empty `reason` is accepted.
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGatewayOperation
+metadata:
+  name: failover-to-dc-b-01
+  namespace: default
+spec:
+  gatewayRef:
+    name: orders-gateway
+  type: Failover
+  from: dc-a
+  to: dc-b
+  expectedGeneration: 2
+  reason: dc-a site outage
+EOF
+
+kubectl -n default get zixygatewayoperation failover-to-dc-b-01 -w
+```
+
+After a `Failover` commits:
+
+- `status.switchover.episode` opens with `from`, `to`, `departedSites`,
+  `reason`, `generation`, and `openedAt`.
+- If a Pod misses the initial delivery wave and acknowledges later,
+  `ZixyGatewayOperation.status.lateAcknowledgements` and
+  `status.switchover.lastSwitch.lateAcknowledgements` record the Pod, `syncAge`,
+  and `oldOwnerRequests`. When `oldOwnerRequests > 0`, the operator emits
+  Warning event `LateFailoverAcknowledgement`.
+- Active client connections drop during the outage window, and in-flight
+  commands receive `outcome unknown` errors. Occasional requests sent around or
+  after failover can also receive no reply (known defect ECO-2548). Configure
+  client read and command timeouts, enable automatic reconnection, and retry
+  only idempotent commands after `outcome unknown` or a timeout.
+
+## Failover episode, `FailbackReady`, and `Failback`
+
+While `status.switchover.episode` is open (see Part B of the Failover Episode
+diagram above), `zixy-operator` checks failback eligibility for the
+highest-priority departed site whose priority exceeds the current owner's:
+
+1. **Forward preconditions**: A majority of active Pods must see the candidate
+   as `up` with `routingReady: true` and all five admission checks (`probe`,
+   `recovery`, `capability`, `replication`, `integrity`) `met`. Both candidate
+   and current owner must have zero integrity alarms. Forward `partial_sync`
+   replication from current owner to candidate must be streaming within
+   `failback.maxLagBytes`, if configured.
+2. **One-shot reverse-sync check** (`status.switchover.failback.reverseSync`):
+   This check runs when a majority of gateway Pods report
+   `auto_failback_supported: true` (derived by `zixy` from active-redis session,
+   per-link drop, and provisional-recovery fields). Once the candidate reports
+   `recovery_ready=true`, the operator records a per-shard baseline. It then
+   waits for the current owner to finish reverse rehandshake and consume past
+   that baseline with zero per-link apply drops under unchanged
+   `(run_id, master_replid)` identities (`Pending` → `Satisfied`). Any identity
+   change resamples the baseline and resets `stableSince`.
+
+   If fewer than a majority of Pods report `auto_failback_supported: true`, this
+   check is skipped and `FailbackReady` reflects forward checks only. Verify
+   stranded writes on the recovered site manually before submitting `Failback`.
+3. **Stable period**: All preconditions must hold continuously for
+   `spec.switchover.failback.stablePeriod` (default `10m`), after which
+   `FailbackReady` becomes `True`.
+
+When ready, submit `Failback`. You can omit `spec.to`; the operator defaults it
+to `status.switchover.failback.target` or, if unset,
+`status.switchover.episode.from`:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGatewayOperation
+metadata:
+  name: failback-to-dc-a-01
+  namespace: default
+spec:
+  gatewayRef:
+    name: orders-gateway
+  type: Failback
+  from: dc-b
+  expectedGeneration: 3
+  reason: dc-a recovered and caught up
+EOF
+
+kubectl -n default get zixygatewayoperation failback-to-dc-a-01 -w
+```
+
+`Failback` runs the same two-phase protocol as `Switchover`, including write
+hold, drain, convergence gate, and read barrier. When ownership returns to the
+highest-priority departed site, `status.switchover.episode` closes and
+`FailbackReady` returns to `False` (`NoEpisode`).
+
+## Close an episode or recover ownership with `AcceptOwner`
+
+`AcceptOwner` handles two situations:
+
+1. **In `Serving` phase**: Keeps the current owner, closes
+   `status.switchover.episode`, and resets automatic failback latches
+   (`autoDisabledReason`, `autoDisabledSites`, `consecutiveAborts`, backoff)
+   without moving traffic or consuming a generation. If no episode or latch is
+   open, it is refused with `NoOpenEpisode`.
+2. **In `Unconfirmed` phase**: Resolves a lost or contradicted decision record
+   when Pods cannot settle the owner unanimously. In `Unconfirmed`, `AcceptOwner`
+   is the only accepted operation. Set `spec.from` to the authoritative site and
+   `spec.expectedGeneration` to the `GEN` from `kubectl get zgw`. The operator
+   delivers a confirming failover to that site across all Pods and releases
+   writes held for any lost attempt.
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGatewayOperation
+metadata:
+  name: accept-dc-b-01
+  namespace: default
+spec:
+  gatewayRef:
+    name: orders-gateway
+  type: AcceptOwner
+  from: dc-b
+  expectedGeneration: 3
+  reason: keep dc-b as primary site
+EOF
+```
+
+## Clear a latched integrity alarm with `ClearIntegrityAlarm`
+
+When a site reports new replication apply errors, `zixy` latches an integrity
+alarm in memory. `zixy-operator` reflects it as
+`status.sites[].integrityAlarm: true`, emits Warning event `IntegrityAlarm`, and
+blocks non-forced switches to that site until the alarm is cleared.
+
+<Directive type="warning" title="Integrity alarms are held per Pod in memory">
+  Each gateway Pod stores its integrity alarm in memory only. Restarting one Pod
+  clears its copy, and a rolling update clears the alarm across all Pods without
+  comparing data. Once every Pod holding the alarm restarts, the
+  `IntegrityAlarm` Kubernetes Warning event is the only remaining record, and
+  Events typically expire after 1 hour. Export Events to long-term storage and
+  compare site data before clearing or switching.
+</Directive>
+
+After verifying and reconciling data on the affected site, submit
+`ClearIntegrityAlarm` while the gateway is in `Serving` phase:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGatewayOperation
+metadata:
+  name: clear-alarm-dc-a-01
+  namespace: default
+spec:
+  gatewayRef:
+    name: orders-gateway
+  type: ClearIntegrityAlarm
+  site: dc-a
+  expectedGeneration: 3
+  reason: verified dc-a data consistency against dc-b
+EOF
+```
+
+- `ClearIntegrityAlarm` does not consume a routing generation.
+- The operator marks the operation `Running` before broadcasting the clear so an
+  operator restart never replays it against a newer alarm. If the operator
+  restarts mid-clear, the operation ends as `Aborted` (`OutcomeUnknown`).
+- If any Pod fails to acknowledge the clear, the operation ends as `Aborted`
+  with `Reason: ClearIncomplete` (`ClearIntegrityAlarmPartial` Warning event).
+  Resolve the unreachable Pod and submit a new operation.
+
+## Verify an operation
+
+Inspect the operation result, gateway ownership, convergence watermark, and
+post-commit identity check:
+
+```bash
+kubectl -n default get zgwop switch-to-dc-b-01 -o wide
+kubectl -n default describe zixygatewayoperation switch-to-dc-b-01
+kubectl -n default get zgw orders-gateway
+kubectl -n default get zgw orders-gateway -o jsonpath='{.status.switchover.owner}{" gen="}{.status.switchover.generation}{" postCommit="}{.status.switchover.lastSwitch.postCommitCheck}{"\n"}'
+kubectl -n default get zgw orders-gateway -o jsonpath='{.status.switchover.watermark}{"\n"}'
+```
+
+`kubectl get zgwop` prints `GATEWAY`, `TYPE`, `FROM`, `TARGET`, `GEN`,
+`PHASE`, `REASON`, and `AGE`. Adding `-o wide` appends `TO`, `EXPECTED-GEN`,
+`POST-COMMIT`, `FORCE`, `CANCEL`, `FINISHED`, and `MESSAGE`.
+
+For a completed planned `Switchover` from `dc-a` to `dc-b` starting at
+generation `1`, expect:
+
+- `ZixyGatewayOperation`: `Phase: Succeeded`, `Reason: Committed`,
+  `Target: dc-b`, `Generation: 2`, and `Post Commit Check: Match`
+  (`status.postCommitCheck: Match`, which can populate shortly after
+  `Succeeded`).
+- `ZixyGateway`: `OWNER: dc-b`, `GEN: 2`, `SWITCH: Serving`, and
+  `status.switchover.watermark.generation: 2` with per-shard freeze points and
+  target identities.
+
+## Operation status reason reference \{#operation-status-reason-reference}
+
+| `status.reason` | Typical phase | Meaning |
+| --- | --- | --- |
+| `Committed` | `Succeeded` | Planned `Switchover` or `Failback` moved the owner. |
+| `FailedOver` | `Succeeded` | `Failover` moved the owner. |
+| `OwnerAccepted` | `Succeeded` | `AcceptOwner` closed the episode/latches or confirmed ownership. |
+| `IntegrityAlarmCleared` | `Succeeded` | Every active gateway Pod cleared the site's integrity alarm. |
+| `WaitingForAbort` | `Running` | Accepted manual planned operation waiting for an undecided automatic attempt to abort. |
+| `Cancelled` | `Aborted` | Cancelled via `spec.cancel: true` before commit. |
+| `AttemptAborted` | `Aborted` | Accepted switch aborted during drain, gate, read barrier, or membership change. |
+| `ClearIncomplete` | `Aborted` | One or more gateway Pods failed to clear the integrity alarm. |
+| `OutcomeUnknown` | `Aborted` | Operation was `Running` when record/memory was lost; verify owner/site before retrying. |
+| `ReplacedByFailover` | `Superseded` | Replaced by a later `Failover`. |
+| `StartDeadlineExceeded` | `Expired` | Not accepted within `spec.startDeadlineSeconds`. |
+| `OwnerMismatch` | `Refused` | `spec.from` does not match the current owner. |
+| `StaleGeneration` | `Refused` | `spec.expectedGeneration` does not match the current generation (or committing failover's `attempt.generation`). |
+| `GatewayReplaced` | `Refused` | `spec.gatewayRef.uid` does not match the gateway's UID. |
+| `GatewayNotFound` | `Refused` / `Aborted` | Referenced `ZixyGateway` does not exist or was deleted while running. |
+| `NotOrchestrated` | `Refused` / `Aborted` | Single-backend gateway, `orchestration: None`, or gateway has not started yet. |
+| `OwnerUnconfirmed` | `Refused` / `Aborted` | Gateway is in `Unconfirmed` phase; only `AcceptOwner` is allowed. |
+| `SitesNotAccepted` | `Refused` | `SitesAccepted` has a contradiction; fix sites or submit a forced `Failover` with `reason`. |
+| `OperationInProgress` | `Refused` | Another manual switch is running, an operation is waiting, a failover to the same target is committing, or `AcceptOwner`/`ClearIntegrityAlarm` ran during a switch. |
+| `AttemptCommitting` | `Refused` | An automatic attempt is already in `Committing` phase. |
+| `NoOpenEpisode` | `Refused` | `AcceptOwner` in `Serving` found no open episode and no failback latch. |
+| `InvalidTarget` | `Refused` | Unknown site, `Pending`/`Removing` site, `to == owner`, or untargeted `Failback` with no episode. |
+| `IntegrityAlarm` | `Refused` | Target site has a latched integrity alarm and `force` is `false`. |
+| `CapabilityUnsupported` | `Refused` | A Pod reports a site cannot participate in a planned switch. |
+| `GatewayNotReady` | `Refused` | Not every active Pod is reachable and `open` at current owner/generation. |
+| `PrecheckFailed` | `Refused` | Read-only convergence precheck failed or timed out. |
+
+## Next steps
+
+- [Configure automatic switchover and failback](./30-automatic-switchover.mdx)
+- [Manage site topology changes](./40-site-lifecycle.mdx)
+- [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)
+- [ZixyGatewayOperation API reference](../../apis/kubernetes_apis/zixy/zixygatewayoperation.mdx)

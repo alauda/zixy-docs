@@ -1,0 +1,164 @@
+---
+weight: 10
+i18n:
+  title:
+    zh: 连接应用至网关
+title: Connect applications to a gateway
+---
+
+# Connect applications to a gateway
+
+{/* cspell:ignore zixy zixygateway zixygateways */}
+
+Connect applications to a `ZixyGateway` client Service (`<name>:6379`) using a
+standard standalone Redis® Serialization Protocol (RESP) client. Even when the
+gateway fronts a sharded Cluster or Sentinel backend, `zixy` hides cluster
+slots and failover topology from clients.
+
+## Before you begin
+
+- Confirm the `ZixyGateway` reaches `PHASE: Ready`; see
+  [Create a gateway](../functions/10-create-gateway.mdx).
+- Check the gateway's authentication mode (`spec.frontend.auth.mode`) and
+  client Secret; see [Configure authentication](../functions/20-authentication.mdx).
+- Review unsupported commands (`WATCH`, Pub/Sub, `WAIT`, `MONITOR`, Cluster
+  `SCAN`, and multi-shard Cluster `KEYS`) in
+  [Current Limitations](../limitations.mdx).
+
+## Client connection rules
+
+Configure every application client with these rules:
+
+- Disable Cluster and Sentinel discovery in your client SDK and use standalone
+  mode. `zixy` reports `cluster_enabled:0` on `CLUSTER INFO` and rejects
+  `CLUSTER SLOTS`, `CLUSTER SHARDS`, and `CLUSTER NODES` with
+  `ERR This instance has cluster support disabled`.
+- Disable client TLS and connect over plaintext TCP port `6379`. Restrict
+  network access as needed; see
+  [Restrict admin endpoint access with NetworkPolicy](./30-network-policy-hardening.mdx).
+- Target the client Service `<name>.<namespace>.svc:6379` (or `<name>:6379` in
+  the same namespace), or the external address configured under `spec.access`.
+  Never point application clients at `<name>-admin`.
+
+## RESP2, RESP3 (`HELLO 3`), and authentication
+
+New connections start in RESP2 by default. Clients can negotiate RESP3 with
+`HELLO 3`, optionally combining authentication and client naming in one command:
+
+```text
+HELLO 3 AUTH <username> <password> SETNAME <app-name>
+```
+
+Unsupported protocol versions return `NOPROTO unsupported protocol version`.
+`zixy` synthesizes `COMMAND`, `COMMAND INFO`, `COMMAND DOCS`, and
+`COMMAND LIST` from its own supported command table.
+
+Match your client login configuration to `spec.frontend.auth.mode`:
+
+| Gateway auth mode | Client configuration | Notes |
+| --- | --- | --- |
+| `Backend` (backend has password) | Password only (`AUTH <password>`), `AUTH default <password>`, or `HELLO 3 AUTH default <password>` | Uses the backend password, plus the configured `username` when a named backend access control list (ACL) user is set. |
+| `Password` | `AUTH <password>` (default user) or `AUTH <username> <password>` / `HELLO 3 AUTH <username> <password>` | Uses `spec.frontend.auth.credential`. `username` is checked at the gateway only. |
+| `None`, or `Backend` (no backend password) | Omit username and password | Sending `AUTH` on an open listener returns `ERR Client sent AUTH, but no password is set`. |
+
+## Read routing (`READONLY` / `READWRITE`) and `SELECT`
+
+Per-client commands adjust routing on top of `spec.routing.readFrom`:
+
+- Sending `READONLY` requests replica reads for that connection, even when the
+  gateway default is `readFrom: primary_only`.
+- Sending `READWRITE` forces reads back to the primary for read-your-writes
+  consistency, even when the gateway uses `prefer_replica` or `replica_only`.
+- Sending `RESET` clears `READONLY`/`READWRITE`, selected database, open
+  `MULTI` state, and authentication, and returns the connection to RESP2.
+- `SELECT` supports databases `0` through `15` on standalone and Sentinel
+  backends. Cluster backends allow only database `0`; `SELECT` with any other
+  number returns `ERR SELECT is not allowed in cluster mode`.
+
+See [Configure access, routing, and pooling](../functions/30-access-and-routing.mdx)
+for gateway-wide read routing and pooling options.
+
+## Timeouts, reconnection, and retries (`ECO-2548`)
+
+Gateway updates and multi-site failovers can interrupt active client
+connections:
+
+- During rolling updates, `zixy` handles `SIGTERM` by closing active
+  connections after the 5-second `preStop` sleep without draining in-flight
+  commands. Enable automatic reconnection and idle connection checks in your
+  client pool.
+- During an unplanned multi-site failover (`ECO-2548`), active connections can
+  disconnect and in-flight requests can return an `outcome unknown` error.
+  Individual commands sent around or after failover can also receive no reply.
+
+Configure every client connecting to a multi-site gateway with these settings:
+
+1. Set finite **dial, read, and write timeouts** (for example, `2s` to `5s`) so
+   a missing reply cannot block an application worker indefinitely.
+2. Enable **automatic reconnection** with bounded backoff.
+3. Retry **only idempotent commands** (such as `GET`, `SET`, `HSET`, `DEL`)
+   after a timeout or `outcome unknown` error. Do not auto-retry non-idempotent
+   commands (such as `INCR`, `LPUSH`, `RPUSH`, or `XADD`) without
+   application-level deduplication.
+
+## Example client configurations
+
+### Go (`go-redis`)
+
+Use the standalone `redis.NewClient` constructor (not `NewClusterClient` or
+`NewFailoverClient`) with explicit timeouts and bounded retries:
+
+```go
+client := redis.NewClient(&redis.Options{
+    Addr:         "app-cache.default.svc:6379",
+    Username:     "web-app",          // omit for default user or mode: None
+    Password:     "<client-password>", // omit when no client password is set
+    Protocol:     3,                   // 2 for RESP2, 3 for RESP3 (HELLO 3)
+    DialTimeout:  3 * time.Second,
+    ReadTimeout:  3 * time.Second,
+    WriteTimeout: 3 * time.Second,
+    MaxRetries:   2,                   // restrict auto-retries to idempotent ops
+})
+```
+
+### Python (`redis-py`)
+
+Use the standalone `redis.Redis` client (not `RedisCluster` or `Sentinel`) with
+explicit socket timeouts:
+
+```python
+import redis
+
+client = redis.Redis(
+    host="app-cache.default.svc",
+    port=6379,
+    username="web-app",           # omit for default user or mode: None
+    password="<client-password>", # omit when no client password is set
+    protocol=3,                   # 2 for RESP2, 3 for RESP3 (HELLO 3)
+    socket_connect_timeout=3,
+    socket_timeout=3,
+    retry_on_timeout=False,       # retry only idempotent operations in app logic
+)
+```
+
+## Verify client connectivity
+
+Test login, RESP3 negotiation, and end-to-end backend execution from inside the
+cluster. Always test with `SET` and `GET` rather than only `PING`, because
+`zixy` answers `PING` locally without reaching the backend:
+
+```bash
+kubectl -n default run zixy-client-test --rm -it --restart=Never \
+  --image=<redis-or-valkey-cli-image> -- \
+  redis-cli -3 -h app-cache -p 6379 --user web-app --askpass \
+  SET zixy:client:check ok EX 60
+```
+
+Expected output:
+
+```text
+OK
+```
+
+Omit `--user web-app` for the default user, and omit `--askpass` when the
+gateway requires no client password.

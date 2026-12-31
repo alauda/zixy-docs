@@ -1,0 +1,83 @@
+---
+weight: 12
+i18n:
+  title:
+    zh: 生命周期策略
+title: Lifecycle Policy
+---
+
+# Lifecycle Policy
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation */}
+
+## Pre-GA lifecycle status
+
+Alauda Data Services Cache Proxy is currently in `alpha` (`v0.1.0`, API
+`gateway.middleware.alauda.io/v1alpha1`). No general availability release date,
+Full Support window, or Maintenance end-of-support date has been established
+yet.
+
+| Version | Stage | Release Date | End of Full Support | End of Maintenance |
+| --- | --- | --- | --- | --- |
+| `v0.1.0` | `alpha` (pre-GA) | Not established (pre-GA) | Not established (pre-GA) | Not established (pre-GA) |
+
+For verified Alauda Container Platform and backend operator pairings, see the
+[compatibility and support matrix](./release_notes.mdx#compatibility-and-support-matrix).
+
+## Alpha stage policy
+
+While the product remains in `alpha`:
+
+- Custom resource definition (CRD) schemas, defaults, status fields, and
+  operator flags can change before general availability.
+- Breaking pre-GA builds do not include a CRD conversion webhook or an in-place
+  downgrade path. See [Upgrade](./upgrade.mdx) for the manifest backup,
+  deletion, and recreation workflow.
+- Automatic multi-site failover remains disabled by default
+  (`--enable-auto-failover=false`, ECO-2547). Review
+  [Current Limitations](./limitations.mdx) before deploying workloads.
+- Full Support and Maintenance timelines will be published here once a general
+  availability release is cut.
+
+Do not derive Alauda Data Services Cache Proxy support dates from upstream
+Redis® OSS, Valkey® technology, or backend operator lifecycles. Product,
+operator, data-plane image, backend operator, and platform support are separate
+compatibility dimensions.
+
+## Version dimensions
+
+| Dimension | What it controls | How to inspect it |
+| --- | --- | --- |
+| Operator package | Installed Alauda Data Services Cache Proxy `ClusterServiceVersion` and `zixy-operator` Deployment | Run `kubectl get csv -A` or inspect the `zixy-operator` Deployment image. |
+| API version | Kubernetes schema for `ZixyGateway` and `ZixyGatewayOperation` | Run `kubectl api-resources --api-group=gateway.middleware.alauda.io`. |
+| Gateway image | `zixy` data-plane image run by gateway Pods (from `DEFAULT_GATEWAY_IMAGE` or `spec.image`) | Inspect `spec.image` on each `ZixyGateway` and container images on gateway Pods. |
+| Backend operators | Installed Alauda Data Services Cache E1 (`redis-operator`) and Cache E2 (`valkey-operator`) versions | Run `kubectl get csv -A` and check backend custom resources. |
+
+Upgrading `zixy-operator` updates `DEFAULT_GATEWAY_IMAGE` and triggers rolling
+updates on gateways that omit `spec.image`. Gateways that pin `spec.image` stay
+on their pinned image until you update that field.
+
+## Inspect deployed versions
+
+Inventory the installed operator image and all gateway image overrides across
+the cluster:
+
+```bash
+kubectl get deployment -A -l app.kubernetes.io/name=zixy-operator \
+  -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image,AVAILABLE:.status.availableReplicas'
+kubectl get zgw -A \
+  -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.image,PHASE:.status.phase'
+```
+
+## Planning requirements before upgrading
+
+Before upgrading an alpha deployment, confirm these items in a non-production
+cluster first:
+
+- check [Release Notes](./release_notes.mdx) for breaking `v1alpha1` schema or
+  default changes;
+- confirm installed Cache E1 (`redis-operator`) and Cache E2
+  (`valkey-operator`) versions still satisfy the compatibility matrix;
+- verify image pull access on gateway nodes for both the target `zixy-operator`
+  and `zixy` images;
+- back up all `ZixyGateway` manifests before applying CRD or operator updates.

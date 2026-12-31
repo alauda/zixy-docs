@@ -1,0 +1,305 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: zixygatewayoperations.gateway.middleware.alauda.io
+spec:
+  group: gateway.middleware.alauda.io
+  names:
+    kind: ZixyGatewayOperation
+    listKind: ZixyGatewayOperationList
+    plural: zixygatewayoperations
+    shortNames:
+    - zgwop
+    singular: zixygatewayoperation
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: Target ZixyGateway
+      jsonPath: .spec.gatewayRef.name
+      name: Gateway
+      type: string
+    - description: Operation type
+      jsonPath: .spec.type
+      name: Type
+      type: string
+    - description: Observed owner site
+      jsonPath: .spec.from
+      name: From
+      type: string
+    - description: Effective target site
+      jsonPath: .status.target
+      name: Target
+      type: string
+    - description: Attempt routing generation
+      jsonPath: .status.generation
+      name: Gen
+      type: integer
+    - description: Operation lifecycle phase
+      jsonPath: .status.phase
+      name: Phase
+      type: string
+    - description: Outcome reason
+      jsonPath: .status.reason
+      name: Reason
+      type: string
+    - description: Time since creation
+      jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    - description: Requested target site
+      jsonPath: .spec.to
+      name: To
+      priority: 1
+      type: string
+    - description: Expected routing generation precondition
+      jsonPath: .spec.expectedGeneration
+      name: Expected-Gen
+      priority: 1
+      type: integer
+    - description: Post-commit target identity verdict
+      jsonPath: .status.postCommitCheck
+      name: Post-Commit
+      priority: 1
+      type: string
+    - description: Force override enabled
+      jsonPath: .spec.force
+      name: Force
+      priority: 1
+      type: boolean
+    - description: Cancellation requested
+      jsonPath: .spec.cancel
+      name: Cancel
+      priority: 1
+      type: boolean
+    - description: Time since completion
+      jsonPath: .status.finishedAt
+      name: Finished
+      priority: 1
+      type: date
+    - description: Status detail
+      jsonPath: .status.message
+      name: Message
+      priority: 1
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ZixyGatewayOperation is one manual operation on a multi-site ZixyGateway. It
+          is a resource of its own so that the permission to switch can be granted
+          without the permission to change a gateway.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ZixyGatewayOperationSpec is one manual operation and the preconditions its
+              author decided on. It cannot be changed, so that a stored operation can never
+              turn into a different one; only Cancel may be raised.
+            properties:
+              cancel:
+                default: false
+                description: Cancel aborts the operation if it can still be aborted.
+                type: boolean
+              expectedGeneration:
+                description: |-
+                  ExpectedGeneration is the routing generation the author saw. Every switch
+                  attempt uses one up, so a replayed operation is refused. A Failover that
+                  replaces a failover being committed names the generation of that attempt,
+                  status.switchover.attempt.generation.
+                format: int64
+                minimum: 1
+                type: integer
+              force:
+                default: false
+                description: |-
+                  Force overrides the guards that allow it. It never bypasses the precheck,
+                  the convergence gate, or the read barrier.
+                type: boolean
+              from:
+                description: From is the owner site the author saw.
+                maxLength: 63
+                minLength: 1
+                type: string
+              gatewayRef:
+                description: GatewayRef names the gateway.
+                properties:
+                  name:
+                    description: Name of a ZixyGateway in the same namespace.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  uid:
+                    description: |-
+                      UID of that gateway. It keeps an operation restored from a backup from
+                      running against a gateway that was deleted and created again.
+                    maxLength: 128
+                    type: string
+                required:
+                - name
+                type: object
+              reason:
+                description: Reason records why, for audit.
+                maxLength: 1024
+                type: string
+              site:
+                description: Site is the site whose integrity alarm is cleared.
+                maxLength: 63
+                minLength: 1
+                type: string
+              startDeadlineSeconds:
+                default: 300
+                description: |-
+                  StartDeadlineSeconds expires an operation that was not accepted in time,
+                  so that one submitted while the operator was away does not run hours later.
+                format: int64
+                minimum: 1
+                type: integer
+              to:
+                description: To is the destination site. A Failback may leave it out.
+                maxLength: 63
+                minLength: 1
+                type: string
+              type:
+                description: Type is the operation.
+                enum:
+                - Switchover
+                - Failover
+                - Failback
+                - AcceptOwner
+                - ClearIntegrityAlarm
+                type: string
+            required:
+            - expectedGeneration
+            - gatewayRef
+            - type
+            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable except cancel
+              rule: self.gatewayRef == oldSelf.gatewayRef && self.type == oldSelf.type
+                && self.expectedGeneration == oldSelf.expectedGeneration && has(self.from)
+                == has(oldSelf.from) && (!has(self.from) || self.from == oldSelf.from)
+                && has(self.to) == has(oldSelf.to) && (!has(self.to) || self.to ==
+                oldSelf.to) && has(self.site) == has(oldSelf.site) && (!has(self.site)
+                || self.site == oldSelf.site) && has(self.reason) == has(oldSelf.reason)
+                && (!has(self.reason) || self.reason == oldSelf.reason) && self.force
+                == oldSelf.force && self.startDeadlineSeconds == oldSelf.startDeadlineSeconds
+            - message: cancel cannot be changed back to false
+              rule: self.cancel || !oldSelf.cancel
+            - message: from is required for every type except ClearIntegrityAlarm,
+                which does not take it
+              rule: (self.type == 'ClearIntegrityAlarm') != has(self.from)
+            - message: to is required for Switchover and Failover
+              rule: '!(self.type == ''Switchover'' || self.type == ''Failover'') ||
+                has(self.to)'
+            - message: to is not allowed for AcceptOwner and ClearIntegrityAlarm
+              rule: '!(self.type == ''AcceptOwner'' || self.type == ''ClearIntegrityAlarm'')
+                || !has(self.to)'
+            - message: site is required for ClearIntegrityAlarm and not allowed for
+                other types
+              rule: (self.type == 'ClearIntegrityAlarm') == has(self.site)
+            - message: reason is required for ClearIntegrityAlarm
+              rule: self.type != 'ClearIntegrityAlarm' || (has(self.reason) && size(self.reason.trim())
+                > 0)
+            - message: reason is required when force is true
+              rule: '!self.force || !(self.type == ''Switchover'' || self.type ==
+                ''Failover'' || self.type == ''Failback'') || (has(self.reason) &&
+                size(self.reason.trim()) > 0)'
+          status:
+            default:
+              phase: Pending
+            description: |-
+              Status is the result of the operation. For an accepted operation it is a
+              projection of the gateway's decision record. It reads Pending from the
+              moment the object exists, also before the operator has looked at it.
+            properties:
+              finishedAt:
+                description: FinishedAt is when the operation reached its final phase.
+                format: date-time
+                type: string
+              generation:
+                description: Generation is the routing generation of the attempt.
+                format: int64
+                type: integer
+              lateAcknowledgements:
+                description: LateAcknowledgements lists Pods that took a failover
+                  late.
+                items:
+                  description: |-
+                    LateAckStatus records a Pod that missed the initial failover delivery and
+                    acknowledged later (decision 43).
+                  properties:
+                    bootID:
+                      type: string
+                    oldOwnerRequests:
+                      format: int64
+                      type: integer
+                    pod:
+                      type: string
+                    syncAge:
+                      type: string
+                    uid:
+                      type: string
+                  required:
+                  - bootID
+                  - oldOwnerRequests
+                  - pod
+                  - syncAge
+                  - uid
+                  type: object
+                type: array
+              message:
+                description: Message explains the phase.
+                type: string
+              phase:
+                description: Phase is where the operation stands.
+                enum:
+                - Pending
+                - Running
+                - Succeeded
+                - Aborted
+                - Refused
+                - Superseded
+                - Expired
+                type: string
+              postCommitCheck:
+                description: PostCommitCheck is the identity check run after a planned
+                  switch.
+                type: string
+              reason:
+                description: Reason is the machine-readable reason for the phase.
+                type: string
+              startedAt:
+                description: StartedAt is when the operation was accepted.
+                format: date-time
+                type: string
+              target:
+                description: Target is the site actually switched to, which a Failback
+                  may not have named.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,0 +1,6 @@
+# External documentation sites that Doom can link to.
+# The version below is the Alauda Container Platform docs version, not the
+# Alauda Data Services Cache Proxy version. Confirm it before each release.
+- name: acp
+  base: /container_platform
+  version: "4.5"

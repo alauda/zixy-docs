@@ -1,0 +1,516 @@
+---
+weight: 10
+i18n:
+  title:
+    zh: 排查网关与切换问题
+title: Diagnose gateway and switchover issues
+---
+
+# Diagnose gateway and switchover issues
+
+Use this guide when a `ZixyGateway` fails reconciliation, rejects admission,
+degrades from `Auto` to `Manual`, blocks failback, stalls mid-switch, or reports
+`UnknownWriter`. Every condition, reason, and diagnostic endpoint below maps
+directly to `zixy-operator` and `zixy` runtime state.
+
+<Directive type="warning" title="Failover does not drain in-flight writes">
+  `Failover` (manual or automatic) does not drain in-flight writes; late writes
+  to the old owner can overwrite newer data after replication resumes
+  (ECO-2547). The confirming failover sent by `AcceptOwner` from `Unconfirmed`
+  phase carries the same risk. Compare site data and review
+  [Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx)
+  before running a failover.
+</Directive>
+
+## First-response triage commands \{#first-response-triage-commands}
+
+Record gateway state, Events, and operator logs before editing `spec`, deleting
+Pods, or starting recovery operations:
+
+```bash
+kubectl -n <namespace> get zgw <name>
+kubectl -n <namespace> describe zgw <name>
+kubectl -n <namespace> get zixygatewayoperation --sort-by=.metadata.creationTimestamp
+kubectl -n <namespace> get events --field-selector involvedObject.name=<name> --sort-by=.lastTimestamp
+kubectl -n <operator-namespace> logs -l app.kubernetes.io/name=zixy-operator,control-plane=controller-manager --tail=200
+```
+
+For multi-site gateways, capture `status.conditions`, `status.sites`, and
+`status.switchover`:
+
+```bash
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.conditions}{"\n"}'
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.sites}{"\n"}'
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover}{"\n"}'
+```
+
+## Condition reference matrix
+
+| Condition type | Healthy state | Unhealthy or active reasons | Where to look |
+| --- | :---: | --- | --- |
+| `Available` | `True` (`Ready`) | `Creating`, `Failed` (`RolloutInProgress` while `True` during rollout) | Check Deployment replicas, ReplicaSet/Pod events, `SpecAccepted`, and `BackendResolved`. |
+| `BackendResolved` | `True` (`BackendResolved`) | `BackendUnresolved` | Missing `Redis`/`Valkey`, invalid endpoint syntax, unsupported TLS/Sentinel setting, or missing custom resource definition (CRD) at operator startup. |
+| `SpecAccepted` | `True` (`Accepted`) | `InvalidSpec`, `BackendUnresolved`, `CredentialMissing`, `RenderFailed`, `RejectedByAPIServer`, `ReconcileFailed`, or `Unknown` (`NotYetApplied`) | See [`SpecAccepted=False`](#specacceptedfalse). |
+| `ClientAuthDisabled` | `False` (`ClientPasswordRequired`) | `True`: `AuthModeNone`, `BackendHasNoPassword`, `RolloutInProgress`, `PodsWithoutClientPassword` | Clients can connect without a password intentionally or while old Pods finish rolling out. |
+| `SitesAccepted` | `True` (`Accepted`) | `False`: `ActiveRedisDisabled`, `MixedArchitecture`, `ServiceIDConflict`, `ServiceIDMismatch`, `ServiceIDUnknown`, `ArchitectureMismatch`; `Unknown`: `ArchitectureUnknown` | See [`SitesAccepted` is `False` or `Unknown`](#sitesaccepted-is-false-or-unknown). |
+| `SitesInSync` | `True` (`InSync`) | `False`: `SitesNotInSync`, `FormNotTaken` | See [`SitesInSync=False`](#sitesinsyncfalse). |
+| `SwitchInProgress` | `False` (`Serving`) | `True`: `Preparing`, `Gated`, `Committing`, `Aborted`; `False` (`OwnerUnconfirmed`) when `Unconfirmed` | A switch attempt is active or ownership is unconfirmed. |
+| `FailbackReady` | `False` (`NoEpisode`) or `True` (`Ready`) | `False` (`NotReady`) while `episode` is open | See [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). |
+| `RecommendationsDiverge` | `False` (`Aligned`) | `True` (`Diverged`) | See [`RecommendationsDiverge=True`](#recommendationsdivergetrue). |
+| `SwitchStuck` | `False` (`NotStuck`) | `True`: `OwnerUnconfirmed`, `Unacknowledged`, `Undecided` | See [`SwitchStuck=True`](#switchstucktrue). |
+| `UnknownWriter` | `False` (`None`) | `True` (`Detected`) | See [`UnknownWriter=True`](#unknownwritertrue). |
+
+## Prometheus alert runbook index \{#prometheus-alert-runbook-index}
+
+All 16 alerts in `PrometheusRule/zixy-switchover` map to procedures below. See
+[Monitor and alert on gateways](../functions/75-monitoring-and-alerts.mdx) for
+PromQL expressions and dashboards.
+
+| Alert | Group | Severity | First action |
+| --- | --- | :---: | --- |
+| `ZixyFailoverConditionMet` | `zixy-operator.switchover` | `warning` | Check `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). In `Manual`, see [Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx) to run `Failover`; in `Auto`, check [`Auto` mode degraded to `Manual`](#auto-mode-degraded-to-manual). |
+| `ZixyAutoFailoverPendingQuorum` | `zixy-operator.switchover` | `warning` | Check `status.switchover.pendingQuorum` and `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). Patch `spec.switchover.suspend: true` immediately if you want to stop the failover. |
+| `ZixyAutoFailoverTriggered` | `zixy-operator.switchover` | `warning` | Check `status.switchover.lastSwitch` and `lateAcknowledgements` in [Operation failures, integrity alarms, and post-commit warnings](#operation-failures-integrity-alarms-and-post-commit-warnings), audit the departed site, and follow [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). |
+| `ZixySwitchoverRecommendationsDiverge` | `zixy-operator.switchover` | `warning` | Follow [`RecommendationsDiverge=True`](#recommendationsdivergetrue). |
+| `ZixyAutoModeDegraded` | `zixy-operator.switchover` | `warning` | Follow [`Auto` mode degraded to `Manual`](#auto-mode-degraded-to-manual). |
+| `ZixyFailbackReady` | `zixy-operator.switchover` | `info` | Check [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). In `Manual` failback mode, see [Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx) to submit `Failback` or `AcceptOwner`. |
+| `ZixyAutoFailbackDisabled` | `zixy-operator.switchover` | `warning` | Read `status.switchover.failback.autoDisabledReason` and `autoDisabledSites`, then see the `auto_failback_disabled:*` row in [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). A manual `Failback` leaves the latch set; run `AcceptOwner` afterward to clear it. |
+| `ZixySwitchStuck` | `zixy-operator.switchover` | `critical` | Follow [`SwitchStuck=True`](#switchstucktrue). |
+| `ZixySwitchOwnerUnconfirmed` | `zixy-operator.switchover` | `critical` | Follow [`Reason: OwnerUnconfirmed`](#reason-ownerunconfirmed). |
+| `ZixySwitchUnknownWriterDetected` | `zixy-operator.switchover` | `critical` | Follow [`UnknownWriter=True`](#unknownwritertrue). |
+| `ZixyOwnerSiteDown` | `zixy-gateway.switchover` | `critical` | Check `/policy` and `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics), verify owner backend health, and check [`RecommendationsDiverge=True`](#recommendationsdivergetrue) or manual `Failover`. |
+| `ZixyOwnerSiteSuspect` | `zixy-gateway.switchover` | `warning` | Check `blocked_by` in `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics) and [Peer checks and `blocked_by` rules](../functions/95-multi-site-dr/30-automatic-switchover.mdx#peer-corroboration-and-fail-closed-blocked_by-semantics). For `peer_sees_replicating`, inspect the gateway-to-owner network path. For `no_peer_corroboration`, inspect peer reachability and replication readings. Automatic failover stays blocked in both cases. |
+| `ZixyGatewaySwitchStuck` | `zixy-gateway.switchover` | `critical` | Follow [`SwitchStuck=True`](#switchstucktrue) and check `/switch` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). |
+| `ZixyGatewayUnknownWriterConnections` | `zixy-gateway.switchover` | `critical` | Follow [`UnknownWriter=True`](#unknownwritertrue). |
+| `ZixyOrchestrationSyncStale` | `zixy-gateway.switchover` | `warning` | Check `status.switchover.phase` first: expected during `Unconfirmed` or `Unacknowledged`, where you should follow [`SwitchStuck=True`](#switchstucktrue). Otherwise check `zixy-operator` logs in [First-response triage commands](#first-response-triage-commands), NetworkPolicies on `spec.observability.port`, and `orchestrator_message_age_ms` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). |
+| `ZixyPostCommitIdentityChanged` | `zixy-gateway.switchover` | `warning` | See `postCommitCheck: Mismatch` in [Operation failures, integrity alarms, and post-commit warnings](#operation-failures-integrity-alarms-and-post-commit-warnings). |
+
+## `SpecAccepted=False` \{#specacceptedfalse}
+
+**Symptom**: `SpecAccepted` is `False`, `status.acceptedGeneration` lags behind
+`metadata.generation`, and spec edits do not roll out (or a new gateway shows
+`status.phase: Failed`).
+
+**Check**:
+
+```bash
+kubectl -n <namespace> get zgw <name> \
+  -o jsonpath='{.status.conditions[?(@.type=="SpecAccepted")].reason}{": "}{.status.conditions[?(@.type=="SpecAccepted")].message}{"\n"}'
+```
+
+**Runtime impact**: A running gateway keeps serving from `<name>-accepted-spec`,
+so a bad edit does not disrupt live traffic. Four automation-reducing settings
+still apply immediately from the current spec: `switchover.suspend: true`,
+`switchover.mode: Manual`, `switchover.failback.mode: Manual`, and
+`sites[].maintenance: true`.
+
+**Cause and fix**:
+
+| `SpecAccepted` reason | Cause | Fix |
+| --- | --- | --- |
+| `InvalidSpec` | Operator spec check failed: `limits.memory < 480Mi` (`zixy` needs `>= 192Mi` at 40% of cgroup limit), bad `switchover.policy` rule/hysteresis/`slowThreshold`/`siteDownPrimaryFraction`, missing `spec.image` when `DEFAULT_GATEWAY_IMAGE` is unset, or invalid timeouts. | Fix the field named in the condition message. Keep `limits.memory >= 480Mi`, `slowThreshold` a power of two in `[1ms, 32768ms]`, and `drain + gate + readBarrier < hold <= maxPrepare`. |
+| `BackendUnresolved` | Single-backend gateway could not resolve `spec.backend`: missing `Redis`/`Valkey`, invalid endpoints, unsupported TLS/Sentinel setting, or missing CRD at operator startup. | Read the `BackendResolved` message, fix `spec.backend` or the referenced instance, and wait for reconciliation. |
+| `CredentialMissing` | Referenced Secret is missing in the gateway namespace, lacks the requested `key` (default `password`), or has an empty password. | Create or fix the Secret named in `status.message` or the `SpecAccepted` message. |
+| `RenderFailed` | The config renderer rejected a field or field combination. | Read the field named in the `SpecAccepted` message and fix it in `spec`. |
+| `RejectedByAPIServer` | Server-side dry run or write of managed Services, ConfigMap, or Deployment failed, such as a bad `NodePort` or an object-count `ResourceQuota`. Compute `ResourceQuota` or `LimitRange` errors leave the gateway `Creating` with ReplicaSet events instead. | Fix the reported Service or Deployment field in `spec`, or raise the object-count `ResourceQuota`. Rejected child sets are cached for 1 minute before automatic retry, so quota fixes need no `spec` edit. |
+| `ReconcileFailed` | A Kubernetes API server request failed while reading or writing managed resources or `<name>-accepted-spec`. Editing `spec` does not clear this. | Check API server health and conflicting writers modifying managed resources; the operator retries automatically. |
+
+## `SitesAccepted` is `False` or `Unknown` \{#sitesaccepted-is-false-or-unknown}
+
+**Symptom**: `SitesAccepted` is `False` or `Unknown`, automatic switching stops
+(unless `ServiceIDUnknown` is the only issue), and switch operations may fail
+with `SitesNotAccepted`.
+
+**Check**:
+
+```bash
+kubectl -n <namespace> get zgw <name> \
+  -o jsonpath='{.status.conditions[?(@.type=="SitesAccepted")].status}{" "}{.status.conditions[?(@.type=="SitesAccepted")].reason}{": "}{.status.conditions[?(@.type=="SitesAccepted")].message}{"\n"}'
+```
+
+`SitesAccepted` uses declared `spec`/instance fields and recorded status only;
+live probe errors appear as admission rejections or in `status.sites[].message`.
+For the four contradiction reasons (`ActiveRedisDisabled`, `MixedArchitecture`,
+`ServiceIDConflict`, `ServiceIDMismatch`), automatic switching stops, planned
+switches and unforced `Failover` fail with `SitesNotAccepted`, and only
+`Failover` with `force: true` and `reason` is accepted.
+
+**Cause and fix**:
+
+| Reason | Switching impact | Cause and fix |
+| --- | --- | --- |
+| `ActiveRedisDisabled` | Contradiction (forced `Failover` only). | Recorded `serviceID` site lacks `spec.activeRedis` or uses `Valkey`. Enable `spec.activeRedis`, or use `orchestration: None` + `staticOwner` for Cache E2 (Valkey® technology). New non-webhook `Valkey` sites report `ServiceIDUnknown` here (`status.sites[].message` shows details). |
+| `MixedArchitecture` | Contradiction (forced `Failover` only). | Sites mix `ActiveActive` (`mesh`) and `HotStandby` (`peerof`). Reconfigure sites so all use one replication mode. |
+| `ServiceIDConflict` | Contradiction (forced `Failover` only). | Two sites declare or record the same `serviceID`. Assign distinct `service_id` values (`0`–`15`) across sites. |
+| `ServiceIDMismatch` | Contradiction (forced `Failover` only). | Recorded `serviceID` differs from the instance's declared `serviceID`. Restore the original ID, or assign a new site `name` in `spec.sites` for a rebuilt backend. |
+| `ServiceIDUnknown` | Site stays `Pending`; does not block switches among `Active` sites alone. Shown ahead of other reasons, so check `Also: ...` in the message and `effectiveModeReason`. | Site could not be probed, lacks `activeredis_service_id`, or primaries disagree on `service_id`. Check reachability from `zixy-operator` and run `INFO activeredis` on every primary. For `Valkey`, see `ActiveRedisDisabled`. |
+| `ArchitectureUnknown` | `SitesAccepted` is `Unknown`; manual only (`HotStandby` fallback). | No site has reported mesh or peerof evidence yet. Start replication between sites, or set `spec.switchover.architecture` explicitly. |
+| `ArchitectureMismatch` | Manual only (`HotStandby` fallback). | `spec.switchover.architecture` or site instance modes differ from `status.switchover.architecture`. Align `spec.switchover.architecture` with every site's actual mode; the operator updates it once all re-probed sites agree. |
+
+## `SitesInSync=False` \{#sitesinsyncfalse}
+
+**Symptom**: `SitesInSync` is `False` (`SitesNotInSync` or `FormNotTaken`), or a
+site stays `Pending` or `Removing` in `status.sites`.
+
+**Check**:
+
+```bash
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.conditions[?(@.type=="SitesInSync")].reason}{": "}{.status.conditions[?(@.type=="SitesInSync")].message}{"\n"}'
+kubectl -n <namespace> get zgw <name> -o jsonpath='{range .status.sites[*]}{.name}{"\t"}{.phase}{"\t"}{.message}{"\n"}{end}'
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.siteRemoval}{"\n"}'
+```
+
+### `Reason: FormNotTaken`
+
+A gateway-wide transition (`spec.backend` ↔ `spec.sites`, or `Operator` ↔ `None`)
+is waiting on one of five conditions. Read the `SitesInSync` message and
+`status.sites[].message` to match the cause:
+
+| Cause | Fix |
+| --- | --- |
+| Traffic not yet on target | Wait for `SiteRemoval` on `ActiveActive`, or run a manual `Switchover` on `HotStandby`, to move traffic to `spec.backend` or `staticOwner`. |
+| No site matches the running backend (`1 → 2` expansion) | Make sure one entry in `spec.sites` matches the current single backend's `instanceRef` or endpoint and `masterName`. |
+| Too few passing sites | Fix failing site checks. A `1 → 2` expansion needs the matching site plus one other passing site (under `None`, two usable sites including `staticOwner`). Switching `None` → `Operator` requires every site to pass. |
+| Unmatched or unresolved `spec.backend` (`sites` → `backend` collapse) | Point `spec.backend` at an instance or address of a site currently in use, or restore `spec.sites`. |
+| Unusable `staticOwner` (`orchestration: None`) | Fix the new `staticOwner` site's backend checks before switching to it. |
+
+### `Reason: SitesNotInSync` and site messages
+
+| Pattern in `status.sites[].message` | Cause | Fix |
+| --- | --- | --- |
+| `Pending`: `Waits for the site to be dialled`, `Has the same backend address as site...`, `Its backend user name or password differs...`, or probe/version error | Site is unreachable from `zixy-operator`, fails auth, differs in shared username/password, overlaps endpoints, runs a non-7.2 Redis® server version, or clashes with a departing site's `serviceID`/endpoint. | Fix reachability, align all sites to one shared backend credential, use distinct endpoints or site names, or upgrade to Redis server 7.2. Existing `Active` sites keep running. |
+| `Active`: `The new address is not used yet` | Edited endpoint or `instanceRef` is unreachable or failed checks; old working address stays active with zero rollouts. | Fix the new address or revert `spec.sites[].backend` to clear `SitesInSync` with zero rollouts. |
+| `Active`: `The site takes the traffic and its new backend has no address in common with the old one` | Active owner's backend was replaced with a different backend sharing no address and not the same `instanceRef`. The operator does not start `SiteRemoval`. | Submit a manual `Switchover` to another site first so the operator can adopt the new backend. |
+| Owner `Removing`: `a person has to switch` | Gateway is `HotStandby`, `SitesAccepted` has a contradiction, or architecture is unsettled/mismatched. | Run a manual `Switchover` (or fence, reverse replication, and run `Failover` if down). Fix any `SitesAccepted` contradiction first; otherwise only forced `Failover` with `reason` passes. See [Manage site topology changes](../functions/95-multi-site-dr/40-site-lifecycle.mdx). |
+| Owner `Removing`: `Stopped after 3 aborted switches in a row` (`SiteRemovalStopped`) | Three consecutive `SiteRemoval` switches aborted on drain, gate, or read barrier. | Fix replication or raise `timeouts.drain`/`gate`/`hold`, then edit `spec` or submit a manual `Switchover` to reset `consecutiveAborts`. |
+| Message notes `Automatic decisions stay suspended by the switchover section still in force` | Previous accepted spec had `suspend: true` while a form edit (`sites` → `backend` or `Operator` ↔ `None`) is held. | Restore the previous `sites` with `suspend: false`, or submit a manual `Switchover`. |
+
+## `Auto` mode degraded to `Manual` \{#auto-mode-degraded-to-manual}
+
+**Symptom**: `kubectl get zgw -o wide` shows `SWITCH-MODE: Manual` while
+`spec.switchover.mode` is `Auto`, or alert `ZixyAutoModeDegraded` fires.
+
+**Check**:
+
+```bash
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.effectiveMode}{" ("}{.status.switchover.effectiveModeReason}{")\n"}'
+```
+
+**Cause and fix**: Match the reason against the `effectiveModeReason` table in
+[Configure automatic switchover and failback](../functions/95-multi-site-dr/30-automatic-switchover.mdx#hot-standby-strict-refusal-and-effectivemodereason-degradation-table):
+`orchestration_none`, `owner_unconfirmed`, `sites_not_accepted`,
+`architecture_unknown`, `hot_standby`, `architecture_mismatch`,
+`auto_failover_not_open`, `suspended`, `capability_unsupported`,
+`budget_exhausted`, or `policy_rollout`.
+
+## `FailbackReady=False` or automatic failback blocked \{#failbackreadyfalse-or-automatic-failback-blocked}
+
+**Symptom**: `status.switchover.episode` is open, `FailbackReady` stays `False`,
+or `FailbackReady` is `True` but automatic failback does not run.
+
+**Check**:
+
+```bash
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.failback}{"\n"}'
+```
+
+**Cause and fix**:
+
+| `blockedBy` token | Cause | Fix |
+| --- | --- | --- |
+| `no_pods`, `pod_unreachable`, `policy_version_mismatch`, `target_unknown`, `owner_unknown`, `no_majority` | Zero active Pods, unreachable Pods, stale `policyVersion`, missing site policy entries, or no strict majority passing checks. | Check Pod readiness, operator connectivity to `spec.observability.port`, and `policyVersion` convergence in `status.switchover.replicas`. |
+| `no_higher_priority_candidate` | No remaining departed site outranks the current owner. | Run `AcceptOwner` to close the episode, or run `Failback` with an explicit `spec.to`. |
+| `target_not_up`, `target_not_routing_ready`, `target_admission_not_met`, `target_not_recovered` | Candidate is not yet healthy, routing-ready, or `recovery_ready=true`. | Check candidate backend health and active-redis recovery state. |
+| `integrity_alarm`, `owner_integrity_alarm` | Latched integrity alarm on candidate or current owner. | Compare data between sites, then run `ClearIntegrityAlarm`. |
+| `owner_integrity_not_met` | Owner's `admission.integrity` is not `met`, including pending or unread rule states where `ClearIntegrityAlarm` has no effect. | Check `GET /policy` on gateway Pods first. Wait for rule evaluation, and run `ClearIntegrityAlarm` only if an alarm is latched. |
+| `replication_unread`, `target_primaries_stale`, `replication_not_streaming`, `replication_full_sync`, `replication_lag_high`, `replication_lag_unknown`, `replication_lag_incomparable` | Forward replication (owner → candidate) is unread, stale, disconnected, in `full_sync`, lagging past `failback.maxLagBytes`, or unreadable/incomparable. | Restore active-redis links, verify `INFO activeredis` freshness on both sites, and wait for `partial_sync` within `maxLagBytes`. |
+| `reverse_sync_unavailable`, `reverse_sync_baseline_pending`, `reverse_sync_unreadable`, `reverse_sync_pending`, `reverse_link_missing`, `reverse_link_disconnected`, `reverse_link_full_sync`, `reverse_link_status_unknown`, `reverse_rehandshake_pending`, `reverse_sync_lag`, `reverse_sync_missing_drop_counter`, `reverse_sync_resampled` | One-shot reverse-sync check (candidate → owner) is waiting on metrics, baseline sampling, link status, post-outage rehandshake, drop-counter telemetry, or catch-up, or restarted after a `(run_id, master_replid)` change. | Inspect `status.switchover.failback.reverseSync` and candidate-to-owner links. Wait for `phase: Satisfied`, or verify stranded writes manually and run a manual `Failback`. |
+| `reverse_sync_apply_dropped` | Reverse-sync `apply_errors_dropped` rose above the episode baseline. Waiting never clears this. | Compare data across candidate and owner, reconcile dropped writes, and submit a manual `Failback` when safe. |
+| `stable_period` | All checks pass; waiting for `failback.stablePeriod` (default `10m`) since `stableSince`. | Wait for `stablePeriod` to finish. |
+| `effective_mode_manual`, `suspended` | `effectiveMode` is `Manual` or `switchover.suspend` is `true`. | Resolve `effectiveModeReason` or set `suspend: false`. An empty `effectiveModeReason` means `spec.switchover.mode` is `Manual`; automatic failback requires `mode: Auto`. |
+| `operator_replicas_lt_2` | `zixy-operator` Deployment has fewer than 2 replicas. | Scale `zixy-operator` to 2+ replicas, or run manual `Failback`. |
+| `outside_window` | Current time is outside `failback.window`, or `timeZone` is invalid. | Wait for the window, fix IANA `timeZone` spelling, or run manual `Failback`. |
+| `target_maintenance` | Candidate has `sites[].maintenance: true`. | Set `sites[].maintenance: false` on the candidate. |
+| `min_dwell`, `budget_exhausted`, `failback_backoff` | `auto.minDwell`, hourly cap `auto.maxSwitchesPerHour`, or abort backoff (`1m`, then `2m`; third abort latches off) is active. | Wait for `backoffUntil`, `minDwell`, or the 1-hour window to pass, or adjust limits. |
+| `failback_probation`, `failback_daily_cap` | Candidate is in `failback.probation` or reached `failback.maxPerSitePerDay`. | Wait for probation or the 24-hour rolling window to clear, or run manual `Failback`. |
+| `auto_failback_unsupported` | Fewer than a majority of active Pods report `auto_failback_supported: true` (unreachable Pods count against the majority). | Check Pod reachability first. If the backend module lacks auto-failback fields, verify stranded writes and submit manual `Failback`. |
+| `auto_failback_disabled:max_consecutive_aborts`, `auto_failback_disabled:status_lost`, `site_auto_failback_disabled` | Automatic failback latched off after 3 consecutive aborts, a lost/contradicted record, or a probation outage (`FailbackProbationViolation`). | Investigate root cause and check data health. To return to the original site, run manual `Failback`, then run `AcceptOwner` to clear the latch. To keep the current owner and clear the latch now, run `AcceptOwner` (closes the open episode). |
+
+## `RecommendationsDiverge=True` \{#recommendationsdivergetrue}
+
+**Symptom**: `RecommendationsDiverge` is `True` (`Diverged`) with a split vote
+such as `failover(dc-b)=1, stale_or_unreachable=1` or `failover(dc-b)=1,
+none=1`. Automatic failover stays blocked unless one target holds a strict
+majority (`floor(N/2) + 1`) of active Pods.
+
+**Check**:
+
+```bash
+kubectl -n <namespace> get zgw <name> -o jsonpath='{range .status.switchover.replicas[*]}{.pod}{"\treachable="}{.reachable}{"\tstate="}{.state}{"\tpolVer="}{.policyVersion}{"\trec="}{.recommendation}{"->"}{.recommendTo}{"\terr="}{.lastError}{"\n"}{end}'
+```
+
+**Cause and fix**:
+
+| Cause | Fix |
+| --- | --- |
+| Unreachable or crashed Pod | Fix or delete the stuck Pod so active Pods form a clean majority. |
+| Mixed `policyVersion` | One Pod missed `sync`. Check operator logs and connectivity to that Pod's `spec.observability.port` (default `9736`). |
+| Asymmetric network partition | Some Pods reach the owner while others do not, or see `peer_sees_replicating` in `blocked_by`. Fix the network path; if the owner is truly down, submit a manual `Failover`. |
+
+## `SwitchStuck=True` \{#switchstucktrue}
+
+`SwitchStuck=True` has three reasons, each with a different recovery path.
+
+### `Reason: OwnerUnconfirmed` (`status.switchover.phase: Unconfirmed`) \{#reason-ownerunconfirmed}
+
+**Symptom and cause**: `status.switchover` was lost (wiped or restored from
+backup) or contradicted by running Pods or `startup-intent.json`
+(`RecordContradicted`, `RebuiltRecordRejected`, or `RoutingStatusLost`). Running
+Pods could not confirm one owner unanimously because a Pod is unreachable, held
+in `preparing`/`drained`/`quiescing`/`quiesced`, or disagrees on owner.
+
+**Runtime impact**: `zixy-operator` sends no commands, skips config renders,
+sets `effectiveModeReason: owner_unconfirmed`, and latches automatic failback
+off (`status_lost`). Healthy `open` Pods keep serving. `preparing` and `drained`
+Pods hold writes, while `quiescing` and `quiesced` Pods hold both reads and
+writes; held requests fail after `timeouts.hold` (default `10s`). A `preparing`
+Pod returns to the old owner at its prepare deadline, while `drained`,
+`quiescing`, and `quiesced` Pods stay held until `AcceptOwner` runs.
+
+**Check and fix**:
+
+1. Read the full `SwitchStuck` message to see each Pod's phase, owner,
+   generation, and the `expectedGeneration` to use:
+
+   ```bash
+   kubectl -n <namespace> describe zgw <name>
+   ```
+
+2. Verify which site holds the authoritative data.
+3. Submit `AcceptOwner` naming that site in `spec.from` and the `GEN` from
+   `kubectl get zgw` in `spec.expectedGeneration`:
+
+   ```bash
+   kubectl apply -f - <<'EOF'
+   apiVersion: gateway.middleware.alauda.io/v1alpha1
+   kind: ZixyGatewayOperation
+   metadata:
+     name: confirm-owner-01
+     namespace: <namespace>
+   spec:
+     gatewayRef:
+       name: <name>
+     type: AcceptOwner
+     from: <authoritative-site>
+     expectedGeneration: <GEN>
+     reason: confirmed authoritative owner after status recovery
+   EOF
+   ```
+
+4. If any Pod was unreachable when `AcceptOwner` ran, the operator raises
+   `generation` to at least the current Unix timestamp in seconds and keeps
+   delivering the confirming failover until every active Pod acknowledges or
+   terminates. Remove or restart permanently dead Pods so delivery finishes.
+5. Check `status.switchover.failback.autoDisabledReason` after delivery
+   finishes. If any Pod was unread or reported another site, `status_lost` stays
+   latched; submit a second `AcceptOwner` in `Serving` phase with the new `GEN`
+   to clear it.
+6. Note: Even when a lost or contradicted record auto-rebuilds unanimously
+   (`OwnerConfirmed` event), `status_lost` stays latched until you submit
+   `AcceptOwner`.
+
+### `Reason: Unacknowledged`
+
+**Symptom and cause**: A decision (`Committing` or `Aborted`) was persisted, but
+one or more non-terminated Pods named in the `SwitchStuck` message failed to
+acknowledge it within `spec.switchover.timeouts.maxPrepare` (default `30s`).
+
+**Check and fix**:
+
+- `zixy-operator` keeps resending only the decided command until every listed
+  Pod acknowledges or terminates.
+- Check why `zixy-operator` cannot reach the listed Pods on
+  `spec.observability.port` (default `9736`): look for NetworkPolicies, node
+  failures, hung containers, or Pods stuck `Terminating` with running
+  containers.
+- For a Pod on a failed node, force-delete it only after confirming its
+  container is no longer writing to the old owner.
+
+### `Reason: Undecided`
+
+**Symptom and cause**: A planned switch stayed in `Preparing` or `Gated` past
+`spec.switchover.timeouts.maxPrepare` without committing or aborting.
+
+**Check and fix**:
+
+- Inspect `status.switchover.replicas`, `status.switchover.attempt`, and
+  replication lag from `from` to `to`.
+- For a manual operation, patch `spec.cancel: true` on the active
+  `ZixyGatewayOperation` to abort back to the original owner.
+- When `status.switchover.attempt.trigger` is `Auto` or `SiteRemoval`, set
+  `spec.switchover.suspend: true` to abort the attempt.
+- If the owner site has failed, submit a manual `Failover`.
+
+## `UnknownWriter=True` \{#unknownwritertrue}
+
+**Symptom**: `UnknownWriter` is `True` (`Detected`), Warning event
+`UnknownWriterDetected` appears, or alert `ZixySwitchUnknownWriterDetected`
+fires.
+
+**Check**:
+
+```bash
+kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.unknownWriters}{"\n"}'
+```
+
+Each entry lists `site`, `uid`, `bootID`, `addr`, `connections`, and
+`firstSeen`.
+
+**Cause**: Every `connectionCheckInterval` (default `10s`), a designated Pod
+checks non-owner sites for connections tagged `zixy:<gateway_uid>:...` that do
+not match any tracked Pod process. Two consecutive sightings set
+`UnknownWriter=True`, typically from a partitioned zombie Pod or a container
+still running on a lost node.
+
+**Fix**:
+
+1. Locate and terminate the orphaned Pod, or block the source IP (`addr`) at the
+   network or backend `CLIENT KILL` layer.
+2. Compare data between the owner and the affected non-owner site.
+3. Wait for **2 consecutive clean checks** with all non-owner sites readable;
+   `UnknownWriter` clears automatically (`UnknownWriterCleared` event).
+
+## Operation failures, integrity alarms, and post-commit warnings \{#operation-failures-integrity-alarms-and-post-commit-warnings}
+
+| Symptom | Check | Cause and fix |
+| --- | --- | --- |
+| Operation `Refused`, `Aborted`, `Superseded`, or `Expired` | `kubectl -n <namespace> describe zixygatewayoperation <op-name>` | Match `status.reason` and `status.message` against [Operation status reason reference](../functions/95-multi-site-dr/20-manual-operations.mdx#operation-status-reason-reference). Create a **new** `ZixyGatewayOperation` to retry; never reuse an existing object. |
+| `status.sites[].integrityAlarm: true` (`IntegrityAlarm` event) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.sites}{"\n"}'` | `zixy` observed increased replication apply errors on that site. Compare site data, fix discrepancies, and submit `ClearIntegrityAlarm`. |
+| `postCommitCheck: Mismatch` (`PostCommitCheckMismatch` event) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.lastSwitch}{"\n"}'` | Target shard identity (`runID`, `masterReplID`, role, or slot layout) changed between final gate and post-commit check. Inspect target Cache E1 failover and topology events immediately. |
+| `lateAcknowledgements` with `oldOwnerRequests > 0` (`LateFailoverAcknowledgement` event) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.lastSwitch.lateAcknowledgements}{"\n"}'` | A Pod missed the initial failover wave and kept sending requests to the old owner before switching. Audit data consistency on both sites. |
+
+## Admission webhook rejections and connectivity errors
+
+`zixy-operator` registers three mutating webhooks:
+
+| Webhook entry | `failurePolicy` | Timeout (internal budget / per-site) | Behavior when operator is down |
+| --- | :---: | --- | --- |
+| `ZixyGateway` `CREATE` | `Fail` | `20s` (`15s` total / `10s` per site) | Blocks new gateways. |
+| `ZixyGateway` `UPDATE` | `Ignore` | `5s` (`3.5s` total / `3s` per site) | Allows emergency updates; reconciler validates afterward. |
+| `ZixyGatewayOperation` `CREATE` / `UPDATE` | `Ignore` | `5s` (`3.5s` total; never dials sites) | Allows operations; reconciler evaluates preconditions. |
+
+Common webhook errors and fixes:
+
+| Error or symptom | Cause and fix |
+| --- | --- |
+| `Auto is not available, automatic failover is not open in this installation (auto_failover_not_open): write Manual` | Creating a gateway with `switchover.mode: Auto` or `failback.mode: Auto` while `--enable-auto-failover=false`. Use `Manual`, or enable `--enable-auto-failover=true` in controlled test environments. |
+| `no answer from <endpoints> within <duration>` | `zixy-operator` could not reach the listed endpoints within the probe timeout (`10s` on create, `3s` on update). Check addresses, credentials, NetworkPolicies, and direct reachability from the `zixy-operator` Pod. |
+| Non-7.2 Redis server version, missing active-redis, mixed `mesh`/`peerof`, conflicting/changed `serviceID`, or overlapping endpoints | Site check failed at admission. See [`SitesAccepted` is `False` or `Unknown`](#sitesaccepted-is-false-or-unknown) and [Manage site topology changes](../functions/95-multi-site-dr/40-site-lifecycle.mdx). |
+| Name rejected at creation | `metadata.name` must be a valid DNS-1035 label of at most **57 characters** so `<name>-admin` fits within 63 characters. |
+| `not dialled in time, too many sites are being checked at once` | Concurrent webhook probe slots (`64` global, `16` per namespace, `8` per request) are saturated. Retry once in-flight probes finish. |
+| `failed calling webhook` after switching to a webhook-less install | A leftover `MutatingWebhookConfiguration` remains in the cluster. Delete it with the command below. |
+| Self-signed webhook certificate expired (365-day lifetime) | Re-run `hack/webhook-cert.sh`, or check cert-manager `Certificate` / Operator Lifecycle Manager (OLM) serving certificates; see [Install](../installation.mdx). |
+
+Remove a leftover webhook configuration after disabling webhooks:
+
+```bash
+kubectl delete mutatingwebhookconfiguration \
+  zixy-operator-mutating-webhook-configuration
+```
+
+## Direct Pod admin and state diagnostics \{#direct-pod-admin-and-state-diagnostics}
+
+Each gateway Pod listens on `spec.observability.port` (default `9736`, bound on
+`::`):
+
+- Unauthenticated routes: `GET /readyz`, `GET /healthz`, `GET /metrics`.
+- Authenticated multi-site routes (`Authorization: Bearer <token>` from
+  `<name>-admin-token` Secret, key `token`): `GET /switch`, `GET /sites`,
+  `GET /policy`, `GET /recommendations`.
+
+<Directive type="warning" title="Protect the admin bearer token">
+  `<name>-admin-token` grants write access to `POST /switch` and can alter
+  routing outside `zixy-operator`'s decision record. Use it only for read-only
+  `GET` checks, never call `POST /switch` by hand, keep it out of logs and
+  tickets, and run `unset TOKEN` afterward.
+</Directive>
+
+### Inspect live Pod switchover state
+
+Start a port forward to the Pod's observability port (`<observability-port>`
+defaults to `9736`) in Terminal 1:
+
+```bash
+kubectl -n <namespace> port-forward pod/<gateway-pod> 19736:<observability-port>
+```
+
+Query the admin endpoints in Terminal 2:
+
+```bash
+TOKEN=$(kubectl -n <namespace> get secret <name>-admin-token \
+  -o jsonpath='{.data.token}' | base64 --decode)
+
+curl -sS http://127.0.0.1:19736/readyz
+curl -sS -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:19736/switch
+curl -sS -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:19736/sites
+curl -sS -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:19736/policy
+curl -sS -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:19736/recommendations
+
+unset TOKEN
+```
+
+Key fields to inspect in each JSON response:
+
+| Endpoint | Key fields |
+| --- | --- |
+| `/switch` | `generation_floor`, `policy_version`, `policy_hash`, `orchestrator_message_age_ms`, and `groups[0]` (`phase`, `generation`, `owner`, `target`, `stuck`, `past_no_return`, `precheck`, `post_commit_check`, `connection_check`, `capability`, `last_error`). |
+| `/sites` | Per-site `routing_ready`, `routed`, `nodes`, `reachable`, and `capability`. |
+| `/policy` | Per-site `state` (`up`, `suspect`, `degraded`, `partial`, `down`, `unknown`), `reason`, `integrity_alarm`, `admission` (5 items), `replication` (`read`, `sees`, `primaries`), and `rules` (`state` and `value`). |
+| `/recommendations` | `action`, `from`, `to`, `reasons`, `blocked_by`, `valid_for`, `generation`, and `policy_version`. |
+
+### Inspect operator-managed ConfigMaps and Pod state
+
+```bash
+# Credential-free rendered zixy configuration
+kubectl -n <namespace> get configmap <name>-config -o jsonpath='{.data.config\.json}'
+
+# Monotonic startup intent (generation, owner, policy_version, policy)
+kubectl -n <namespace> get configmap <name>-startup-intent -o jsonpath='{.data.startup-intent\.json}'
+
+# Last accepted spec fallback (stored without sites and without passwords)
+kubectl -n <namespace> get configmap <name>-accepted-spec -o yaml
+
+# Checksums on the Deployment template (config vs credential rollout triggers)
+kubectl -n <namespace> get deployment <name> \
+  -o jsonpath='{.spec.template.metadata.annotations}{"\n"}'
+```
+
+The `gateway` container runs with `readOnlyRootFilesystem: true` and may not
+include a shell. Read `/var/run/zixy/generation-floor` through
+`generation_floor` in `GET /switch` rather than `kubectl exec`.
+
+## Escalation package
+
+Collect the following before making mutating changes, with all Secret values and
+bearer tokens removed:
+
+- `ZixyGateway` and recent `ZixyGatewayOperation` YAML (`kubectl get ... -o yaml`);
+- namespace Events for the gateway and operations;
+- `zixy-operator` logs covering the failure window;
+- `kubectl describe pod` output for each gateway Pod;
+- `<name>-config`, `<name>-startup-intent`, and `<name>-accepted-spec` ConfigMaps;
+- `GET /switch`, `GET /sites`, `GET /policy`, and `GET /recommendations` JSON
+  from each gateway Pod;
+- exact `zixy-operator` and `zixy` container image tags or digests;
+- exact UTC failure time and the most recent configuration or backend topology
+  change.
+
+## Next steps
+
+- [Diagnose backend resolution and credential issues](./20-credential-and-backend-resolution.mdx)
+- [Multi-site concepts and architectures](../functions/95-multi-site-dr/10-concepts-and-architectures.mdx)
+- [Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx)
+- [Configure automatic switchover and failback](../functions/95-multi-site-dr/30-automatic-switchover.mdx)
+- [Manage site topology changes](../functions/95-multi-site-dr/40-site-lifecycle.mdx)
+- [Monitor and alert on gateways](../functions/75-monitoring-and-alerts.mdx)
+- [Current Limitations](../limitations.mdx)

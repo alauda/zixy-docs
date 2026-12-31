@@ -1,0 +1,431 @@
+---
+weight: 15
+i18n:
+  title:
+    zh: 安装
+title: Install
+---
+
+# Install
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation certmanager operatorhub packagemanifest installplan */}
+
+Install **Alauda Data Services Cache Proxy** (`zixy-operator`) on Alauda
+Container Platform through the Web Console (`OperatorHub`) or the CLI. This
+page covers backend prerequisites, deployment procedures, operator flags, and
+post-install verification.
+
+`zixy-operator` is currently in alpha, and its API can still change before
+general availability. See [Current Limitations](./limitations.mdx).
+
+## Prerequisites
+
+<Directive type="warning" title="Supported backend platforms: Alauda Data Services Cache E1 and E2 only">
+Alauda Data Services Cache Proxy supports **Alauda Data Services Cache E1**
+(built on Redis® OSS) and **Alauda Data Services Cache E2** (built on Valkey®
+technology) on Alauda Container Platform only. Self-managed or third-party
+Redis server, Valkey server, and generic Redis Serialization Protocol (RESP)
+deployments are not supported.
+</Directive>
+
+Verify these requirements before installing Alauda Data Services Cache Proxy:
+
+- Alauda Container Platform running Kubernetes 1.30 or newer, or Kubernetes
+  1.29 with the `PodLifecycleSleepAction` feature gate enabled. Gateway Pods
+  use a 5-second native `preStop` `SleepAction` so Services can deregister
+  endpoints without requiring a shell in the gateway image.
+- **Alauda Data Services Cache E1** and/or **Alauda Data Services Cache E2**
+  installed on the target cluster first. Cache E1 (`redis-operator`) provides
+  the `Redis` and `ActiveRedisMesh` custom resource definitions (CRDs); Cache
+  E2 (`valkey-operator`) provides the `Valkey` and `User` CRDs.
+- The Alauda Data Services Cache Proxy (`zixy-operator`) `OperatorBundle`
+  package uploaded and published to every target cluster using `violet`. See
+  <ExternalSiteLink name="acp" href="extend/upload_package.html" children="Upload Packages" />.
+- Network reachability from the operator Pod to every backend of a new gateway
+  when admission webhooks are enabled (the OperatorHub default), including
+  single-backend gateways. For orchestrated multi-site gateways, the operator
+  Pod must reach every site for `INFO activeredis` probes and every gateway Pod
+  IP on `spec.observability.port` (default `9736`), even without webhooks.
+- Image pull access on every node that schedules gateway Pods for both the
+  operator image and the `zixy` gateway image. The operator image runs both the
+  controller manager and each gateway Pod's `render-config` init container, and
+  both images are listed in the delivered package `relatedImages`. For private
+  registries, configure cluster pull credentials or set `spec.imagePullSecrets`
+  on each `ZixyGateway`.
+
+Earlier OperatorHub releases display the backend operators under their previous
+names: **Alauda Cache Service E1** (versions 5.1.0 and 5.1.1) and **Alauda
+Cache Service E2** (version 2.0.0).
+
+`zixy-operator` probes the optional backend CRDs (`Redis`, `ActiveRedisMesh`,
+`Valkey`, and `User`) once at startup through the RESTMapper. If you install a
+backend operator later, restart `zixy-operator` so it watches those CRDs. For
+orchestrated multi-site disaster recovery (`ActiveActive` or `HotStandby`),
+every site must run **Alauda Data Services Cache E1** on Redis server 7.2 with
+cross-datacenter replication (`active-redis`) enabled.
+
+Alauda Container Platform monitoring CRDs (`ServiceMonitor`, `PrometheusRule`,
+and `MonitorDashboard`) are optional. The operator leader checks for them every
+10 minutes, so monitoring CRDs installed after the operator are detected
+automatically without a restart.
+
+### Supported backend operator versions
+
+| Capability | Cache E1 (`redis-operator`) | Redis server and `redis-modules` | Cache E2 (`valkey-operator`) |
+| --- | --- | --- | --- |
+| Single-backend proxy | `v4.0.0` or newer (`v5.1.1` recommended). Earlier releases lack the `-hl` Sentinel Service DNS suffix. | Redis server `6.0`, `7.2`, or `8.4` (`8.4` in `v5.0.x`). Redis server `5.0` is best-effort only. | `v2.0.0` or newer (Valkey server `7.2`, `8.1`, or `9.1`). Earlier releases lack Cluster `CLUSTER SHARDS` fixes; `replica` is refused. |
+| Multi-site static routing (`orchestration: None`) | Same as single-backend (`v4.0.0` or newer; `v5.1.1` recommended). | Same as single-backend. | Same as single-backend (`v2.0.0` or newer). |
+| Multi-site manual `Switchover`, `Failover`, and `Failback` | `v5.1.0` or newer (`v5.1.1` recommended). Versions `v5.0.x` and earlier are incompatible. | Redis server `7.2` only, with `redis-modules` `v5.1.2` or newer (`activeredis_version >= 10`). | Unsupported (no `active-redis` module). |
+| Multi-site automatic failover (`ActiveActive` only) | `v5.1.0` or newer (`v5.1.1` recommended). Disabled by default (`--enable-auto-failover=false`). | Redis server `7.2` with `redis-modules` `v5.1.2` or newer (`v5.1.7` in `v5.1.1`). | Unsupported. |
+| Multi-site automatic failback (`ActiveActive` only) | No released tag yet. Released `v5.1.0` and `v5.1.1` report `auto_failback_unsupported`. Requires unreleased `v5.1.2` or `v5.2.0`. | Redis server `7.2` with a post-`v5.1.7` `redis-modules` build carrying ECO-1119 fields. | Unsupported. |
+
+When creating or restoring a Cache E1 Sentinel instance through the Web Console
+on `redis-operator` `v5.1.0` or newer, Sentinel password authentication is
+enabled by default. Disable the Sentinel password explicitly for any Sentinel
+instance referenced through `instanceRef`, because `zixy-operator` refuses
+Sentinel authentication.
+
+### Installation dependency order
+
+![Alauda Container Platform installation dependency order showing package publication via violet, installing Alauda Data Services Cache E1 and/or Cache E2 backend operators first, deploying Alauda Data Services Cache Proxy Operator via OperatorHub or CLI Subscription into zixy-system, and provisioning ZixyGateway workloads via CLI](./assets/acp-install-topology.svg)
+
+## Preflight checks
+
+Verify cluster access, permissions, Kubernetes version, and installed Cache E1
+or Cache E2 CRDs before deploying:
+
+```bash
+kubectl version
+kubectl auth can-i create customresourcedefinitions.apiextensions.k8s.io
+kubectl auth can-i create mutatingwebhookconfigurations.admissionregistration.k8s.io
+kubectl get crd \
+  redis.middleware.alauda.io \
+  activeredismeshes.redis.middleware.alauda.io \
+  valkeys.rds.valkey.buf.red \
+  users.valkey.buf.red \
+  --ignore-not-found
+```
+
+For OperatorHub installations, confirm that the uploaded Alauda Data Services
+Cache Proxy package appears in the cluster catalog:
+
+```bash
+kubectl get packagemanifest zixy-operator \
+  -o custom-columns='NAME:.metadata.name,CATALOG:.status.catalogSource,NAMESPACE:.status.catalogSourceNamespace,DEFAULT_CHANNEL:.status.defaultChannel'
+```
+
+## Install Alauda Data Services Cache Proxy Operator
+
+Install **Alauda Data Services Cache Proxy** on each Alauda Container Platform
+cluster that will run `ZixyGateway` instances. Operator Lifecycle Manager (OLM)
+enables admission webhooks and manages the webhook TLS serving certificate in
+the operator namespace automatically.
+
+<Tabs>
+  <Tab label="Web Console">
+    1. Open **Platform Management** in Alauda Container Platform and switch to
+       the target cluster.
+    2. Navigate to **Marketplace** > **OperatorHub** in the left menu.
+    3. Find **Alauda Data Services Cache Proxy** (category **Database**,
+       provider **Alauda**) and click **Install**.
+    4. Set the installation parameters:
+
+    | Parameter | Recommended Configuration |
+    | :-------- | :------------------------ |
+    | **Channel** | **alpha**: default channel for pre-GA Alauda Data Services Cache Proxy builds. |
+    | **Version** | Latest available version (selected by default). |
+    | **Installation Mode** | **Cluster** (`AllNamespaces`). Required and only supported mode; one operator manages `ZixyGateway` resources across all namespaces. |
+    | **Installation Location** | **Recommended Namespace** (`zixy-system`). Created automatically if it does not exist. |
+    | **Upgrade Strategy** | **Manual**. Operator upgrades wait for explicit approval before applying. |
+
+    5. Review the settings and click **Install** to deploy the operator.
+
+    For general OperatorHub lifecycle and manual upgrade approval steps, see
+    <ExternalSiteLink name="acp" href="extend/operator.html" children="Operator" />.
+  </Tab>
+  <Tab label="CLI">
+    Deploy Alauda Data Services Cache Proxy from the cluster catalog using an
+    `AllNamespaces` `OperatorGroup` and a `Subscription` in `zixy-system`.
+    Confirm `catalogSource` and `catalogSourceNamespace` from
+    `kubectl get packagemanifest zixy-operator` first. On Alauda Container
+    Platform, the defaults are `platform` and `cpaas-system`:
+
+    ```bash
+    kubectl create namespace zixy-system --dry-run=client -o yaml | kubectl apply -f -
+
+    kubectl apply -f - <<'EOF'
+    apiVersion: operators.coreos.com/v1
+    kind: OperatorGroup
+    metadata:
+      name: zixy-operator
+      namespace: zixy-system
+    spec: {}
+    ---
+    apiVersion: operators.coreos.com/v1alpha1
+    kind: Subscription
+    metadata:
+      name: zixy-operator
+      namespace: zixy-system
+    spec:
+      name: zixy-operator
+      channel: alpha
+      source: platform
+      sourceNamespace: cpaas-system
+      installPlanApproval: Manual
+    EOF
+    ```
+
+    Because `installPlanApproval` is `Manual`, inspect and approve the
+    generated `InstallPlan`:
+
+    ```bash
+    # Wait for the Subscription to create an InstallPlan
+    kubectl -n zixy-system get subscriptions.operators.coreos.com zixy-operator \
+      -o jsonpath='{.status.installPlanRef.name}{"\n"}'
+
+    # Approve the InstallPlan (replace <install-plan-name> with the output above)
+    kubectl -n zixy-system patch installplan <install-plan-name> \
+      --type=merge -p '{"spec":{"approved":true}}'
+
+    # Watch the ClusterServiceVersion reach Succeeded
+    kubectl -n zixy-system get csv -w
+    ```
+
+    To test an unpublished bundle image outside the platform catalog, run
+    `operator-sdk run bundle <bundle-image> -n zixy-system`. OLM installs the
+    bundle in `AllNamespaces` mode with webhooks enabled.
+  </Tab>
+</Tabs>
+
+### Alternative: deploy from source with Kustomize (CLI development path)
+
+For development, air-gapped testing without OLM, or source builds from the
+`zixy-operator` repository, choose a Kustomize or source bundle path below.
+These targets require Go, `yq` (v4 or v2/v3), and Docker.
+
+Build and push the operator image first with
+`make docker-build docker-push IMG=<registry>/zixy-operator:<tag>`, then pass
+the same `IMG=` to `make deploy` or `make bundle`. When `IMG=` is omitted, the
+`Makefile` reads image coordinates from `values.yaml`. `yq` is required even
+when `IMG=` is set.
+
+| Installation path | Command | Admission webhooks | Certificate source |
+| --- | --- | --- | --- |
+| OLM bundle from source | `make bundle bundle-build bundle-push IMG=<registry>/zixy-operator:<tag> BUNDLE_IMG=<bundle-image>` then `operator-sdk run bundle <bundle-image>` (use `bin/operator-sdk` if downloaded by `make bundle`) | Enabled | Managed automatically by OLM |
+| Kustomize with `cert-manager` | `make deploy WEBHOOKS=cert-manager IMG=<registry>/zixy-operator:<tag>` or `kubectl apply -k config/overlays/certmanager` | Enabled | `cert-manager` (`Issuer/zixy-operator-selfsigned-issuer` and `Certificate/zixy-operator-serving-cert` -> Secret `webhook-server-cert`) |
+| Kustomize with self-signed certificate | `make deploy WEBHOOKS=self-signed IMG=<registry>/zixy-operator:<tag>` or `kubectl apply -k config/overlays/webhook` followed by `hack/webhook-cert.sh` | Enabled | Generated by `hack/webhook-cert.sh` (365-day validity). Writes Secret `webhook-server-cert` and patches the certificate authority (CA) bundle. |
+| Kustomize without webhooks | `make deploy IMG=<registry>/zixy-operator:<tag>` (default `WEBHOOKS=off`) or `kubectl apply -k config/default` | Disabled (`--enable-webhooks=false`) | None required |
+
+#### Image configuration notes for source installs
+
+`kubectl apply -k` reads both the operator image (`images:`) and the
+`gatewayImage` annotation from `config/manager/kustomization.yaml`. By default,
+`gatewayImage` points to `build-harbor.alauda.cn/middleware/zixy:latest`.
+
+`make deploy` updates only the operator image (`IMG=` or `values.yaml`) in
+`config/manager/kustomization.yaml` and leaves `gatewayImage` unchanged. Before
+using either Kustomize path, set `gatewayImage` to a compatible `zixy` image
+that separates client authentication from backend identity, or set `spec.image`
+on every `ZixyGateway`.
+
+`make bundle` sets both the operator image and `gatewayImage` from
+`values.yaml` (or from `IMG=`, `GATEWAY_IMAGE=` without a tag, and
+`GATEWAY_VERSION=`). It does **not** update `ClusterServiceVersion`
+`relatedImages`; only `hack/ci/render-bundle.sh <version>` regenerates
+`relatedImages` from `values.yaml`. Kustomize deploys into
+`zixy-operator-system`, while the OLM bundle recommends `zixy-system`.
+
+### Admission webhook and certificate notes
+
+All three admission entries are mutating webhooks in
+`MutatingWebhookConfiguration/zixy-operator-mutating-webhook-configuration`
+(OLM creates three managed configurations, one per webhook):
+
+| Webhook | Policy and timeout | Behavior |
+| --- | --- | --- |
+| `mzixygateway-create.gateway.middleware.alauda.io` | `failurePolicy: Fail`, `timeoutSeconds: 20` | Validates name length, memory floor, Secrets, backend reachability, and site replication relationship. Populates `sites[].serviceID` and `switchover.architecture`. |
+| `mzixygateway-update.gateway.middleware.alauda.io` | `failurePolicy: Ignore`, `timeoutSeconds: 5` | Stays lenient so operator downtime or an unreachable existing site does not block updates. Still refuses a changed settled `serviceID`, a new site that fails checks, or a new site sharing a backend endpoint with another site. |
+| `mzixygatewayoperation.gateway.middleware.alauda.io` | `failurePolicy: Ignore`, `timeoutSeconds: 5` | Validates operations against the `ZixyGateway` object alone without dialling backend sites. |
+
+Without webhooks (`config/default`), only CRD schema defaults and Common
+Expression Language (CEL) rules run at admission. Missing Secrets, unreachable
+multi-site backends, and invalid site relationships appear later in
+`ZixyGateway.status` and Conditions. The operator does not connect to a single
+backend during reconciliation, so an unreachable single backend appears only as
+unready gateway Pods (`Available=False`).
+
+When switching from webhooks to `config/default` with `kubectl`, delete the
+leftover webhook configuration so the API server stops rejecting new
+`ZixyGateway` objects:
+
+```bash
+kubectl delete mutatingwebhookconfiguration zixy-operator-mutating-webhook-configuration --ignore-not-found
+```
+
+To renew the self-signed certificate, run `hack/webhook-cert.sh` again. The
+certificate is valid for 365 days by default and can be customized with
+`WEBHOOK_CERT_DAYS`. The script keeps the previous CA in the bundle while
+kubelet rotates the mounted Secret, so wait a few minutes before running it a
+third time.
+
+To switch from `cert-manager` to self-signed certificates, delete
+`Certificate/zixy-operator-serving-cert` and
+`Issuer/zixy-operator-selfsigned-issuer` in `zixy-operator-system` first while
+keeping Secret `webhook-server-cert`. Then run
+`make deploy WEBHOOKS=self-signed IMG=<registry>/zixy-operator:<tag>` (or
+`kubectl apply -k config/overlays/webhook` followed by `hack/webhook-cert.sh`).
+This removes the `cert-manager.io/inject-ca-from` annotation before the script
+patches the CA bundle.
+
+## Configure operator flags and high availability (HA)
+
+The operator binary (`/manager`) supports these flags, in addition to standard
+controller-runtime `--zap-*` logging flags and `--kubeconfig`:
+
+| Flag | Default | Shipped Deployment | Meaning |
+| --- | --- | --- | --- |
+| `--leader-elect` | `false` | Set (`true`) | Enables leader election (`8a3f21c4.middleware.alauda.io`) so only one operator replica reconciles actively. |
+| `--enable-webhooks` | `true` | `true` (overridden to `false` in `config/default`) | Serves admission webhooks on port `9443` using a TLS serving certificate at `/tmp/k8s-webhook-server/serving-certs`. |
+| `--enable-auto-failover` | `false` | Unset (`false`) | Enables automatic multi-site failover and automatic failback. Disabled by default; see the warning below. |
+| `--operation-ttl` | `168h` | Default (`168h`) | Retention window for finished `ZixyGatewayOperation` objects measured from `status.finishedAt`; `0` keeps them indefinitely. |
+| `--health-probe-bind-address` | `:8081` | `:8081` | Bind address for operator `/healthz` and `/readyz` probes. |
+| `--metrics-bind-address` | `0` (disabled) | `:8443` | Bind address for operator Prometheus metrics (`:8443` patched in `config/base/manager_metrics_patch.yaml`). |
+| `--metrics-secure` | `true` | Default (`true`) | Serves operator metrics over HTTPS with Kubernetes authentication and authorization. |
+| `--enable-http2` | `false` | Default (`false`) | Enables HTTP/2 on metrics and webhook servers (disabled by default to mitigate HTTP/2 rapid-reset CVEs). |
+
+<Directive type="warning" title="Automatic failover is disabled by default (ECO-2547)">
+Keep `--enable-auto-failover` at its default (`false`) in production until the
+late-write overwrite defect (ECO-2547) is resolved. While this flag is `false`,
+admission webhooks reject new gateways with `switchover.mode: Auto` or
+`switchover.failback.mode: Auto`.
+
+Without webhooks, or when an existing gateway changes to `switchover.mode:
+Auto`, the effective mode stays `Manual`. The reason is normally
+`auto_failover_not_open`, unless relationship restrictions such as
+`hot_standby` take precedence. Enable `--enable-auto-failover=true` in
+controlled test environments only.
+</Directive>
+
+### Two-replica requirement for automatic failback
+
+The shipped operator Deployment (`config/manager/manager.yaml`) sets
+`replicas: 1`. To execute automatic failback (with `--enable-auto-failover=true`,
+`spec.switchover.mode: Auto`, and `spec.switchover.failback.mode: Auto`), also
+scale the operator Deployment to at least **2 replicas** with `--leader-elect`
+enabled.
+
+On OLM and OperatorHub installations, patch the `ClusterServiceVersion` or
+`Subscription` deployment spec because OLM reverts direct Deployment scaling.
+On Kustomize installations, scale or patch the Deployment directly:
+
+```bash
+# Kustomize deployment (reapplying Kustomize resets replicas to 1 unless patched)
+kubectl -n zixy-operator-system scale deployment -l app.kubernetes.io/name=zixy-operator --replicas=2
+```
+
+With fewer than 2 operator replicas, automatic failback is blocked and
+`status.switchover.failback.blockedBy` reports `operator_replicas_lt_2`. See
+[Configure automatic switchover and failback](./functions/95-multi-site-dr/30-automatic-switchover.mdx)
+for all failback guards.
+
+### Operator environment variables
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `DEFAULT_GATEWAY_IMAGE` | From Pod annotation `gatewayImage` | Default `zixy` image for gateways that omit `spec.image`. |
+| `OPERATOR_IMAGE` | Auto-discovered from operator Pod (`POD_NAME`/`POD_NAMESPACE`) | Image for each gateway Pod's `render-config` init container. Set explicitly only when the operator cannot read its own Pod (such as `make run`). |
+| `SERVICEMONITOR_NAMESPACE` | Operator namespace (`POD_NAMESPACE`) | Namespace where cluster-wide `ServiceMonitor` objects are installed. |
+| `SKIP_SERVICEMONITOR_INSTALL` | `false` | Set `"true"` to skip installing the cluster-wide gateway and operator `ServiceMonitor` objects, enabling per-gateway `spec.observability.serviceMonitor`. |
+| `PROMETHEUSRULE_NAMESPACE` | `SERVICEMONITOR_NAMESPACE` (or `POD_NAMESPACE`) | Namespace where the `PrometheusRule` for switchover alerts is installed. |
+| `SKIP_PROMETHEUSRULE_INSTALL` | `false` | Set `"true"` to skip installing the switchover `PrometheusRule`. |
+| `DASHBOARD_INSTALL_NAMESPACE` | `cpaas-system` | Namespace where embedded Alauda Container Platform `MonitorDashboard` resources are installed. |
+| `SKIP_DASHBOARD_INSTALL` | `false` | Set `"true"` to skip installing embedded `MonitorDashboard` resources. |
+
+## User RBAC roles
+
+Installation creates three user ClusterRoles prefixed with `zixy-operator-`, in
+addition to the operator's own ClusterRoles:
+
+| ClusterRole | `ZixyGateway` permissions | `ZixyGatewayOperation` permissions | Aggregated Alauda Container Platform roles |
+| --- | --- | --- | --- |
+| `zixy-operator-zixygateway-viewer-role` | `get`, `list`, `watch` (`status`: `get`) | `get`, `list`, `watch` (`status`: `get`) | `platform-auditor`, `namespace-developer` |
+| `zixy-operator-zixygateway-editor-role` | `create`, `delete`, `get`, `list`, `patch`, `update`, `watch` (`status`: `get`) | `get`, `list`, `watch` (`status`: `get`) | `platform-admin`, `cluster-admin`, `project-admin`, `namespace-admin` |
+| `zixy-operator-zixygatewayoperation-operator-role` | `get`, `list`, `watch` (`status`: `get`) | `create`, `get`, `list`, `patch`, `update`, `watch` (`status`: `get`; no `delete`) | `platform-admin`, `cluster-admin`, `project-admin`, `namespace-admin` |
+
+Alauda Container Platform administrator roles aggregate both write ClusterRoles.
+To separate gateway editing from switchover operations, bind
+`zixy-operator-zixygateway-editor-role` and
+`zixy-operator-zixygatewayoperation-operator-role` explicitly to separate
+subjects. Note that anyone with gateway edit permission can still move traffic,
+for example by removing the active owner site.
+
+## Verify the installation
+
+<Tabs>
+  <Tab label="Web Console">
+    1. In **Platform Management**, navigate to **Marketplace** >
+       **OperatorHub** and switch to **Installed Operators** (or open the
+       **Alauda Data Services Cache Proxy** detail page).
+    2. Confirm that **Alauda Data Services Cache Proxy** shows status
+       **Succeeded** in `zixy-system`.
+    3. Navigate to **Container Platform** > **Workloads** > **Deployments** in
+       `zixy-system` and confirm that all desired operator Pods are **Running**
+       and **Ready**.
+  </Tab>
+  <Tab label="CLI">
+    1. Confirm that both CRDs are registered and `Established`:
+
+       ```bash
+       kubectl api-resources --api-group=gateway.middleware.alauda.io
+       kubectl wait --for=condition=Established --timeout=30s \
+         crd/zixygateways.gateway.middleware.alauda.io \
+         crd/zixygatewayoperations.gateway.middleware.alauda.io
+       ```
+
+    2. Verify the operator Deployment and Pods. This label query covers both
+       `zixy-system` (OLM) and `zixy-operator-system` (Kustomize):
+
+       ```bash
+       kubectl get deployment -A -l app.kubernetes.io/name=zixy-operator \
+         -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,DESIRED:.spec.replicas,AVAILABLE:.status.availableReplicas,IMAGE:.spec.template.spec.containers[*].image'
+       kubectl get pods -A -l app.kubernetes.io/name=zixy-operator
+       ```
+
+    3. When webhooks are enabled, inspect the webhook configuration and
+       certificate Secret. OLM creates its own configuration and Secret in
+       `zixy-system`, while Kustomize installs
+       `zixy-operator-mutating-webhook-configuration` and `webhook-server-cert`
+       in `zixy-operator-system`:
+
+       ```bash
+       kubectl get mutatingwebhookconfiguration | grep zixy
+       kubectl -n zixy-operator-system get secret webhook-server-cert --ignore-not-found
+       ```
+
+       On Kustomize with `cert-manager`, also check the `Certificate` status:
+
+       ```bash
+       kubectl -n zixy-operator-system get certificate zixy-operator-serving-cert
+       ```
+
+    4. Run a server-side dry run on a sample manifest from
+       [Create a gateway](./functions/10-create-gateway.mdx) to verify
+       admission without creating live resources:
+
+       ```bash
+       kubectl apply --dry-run=server -f gateway-sample.yaml
+       ```
+
+       With webhooks enabled, the referenced Cache E1 or Cache E2 backend and
+       Secrets must exist and be reachable. Without webhooks, dry run checks
+       only the CRD schema and CEL rules. A dry run does not verify images,
+       scheduling, or runtime gateway traffic.
+  </Tab>
+</Tabs>
+
+## Upgrade
+
+For OLM manual `InstallPlan` upgrades and breaking pre-GA alpha migration
+steps, see [Upgrade](./upgrade.mdx). That guide covers manifest backups,
+Deployment selector changes, `frontend.auth.mode` defaults, and multi-site
+owner history resets.

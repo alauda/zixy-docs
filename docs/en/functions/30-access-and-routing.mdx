@@ -1,0 +1,331 @@
+---
+weight: 30
+i18n:
+  title:
+    zh: 配置访问、路由与连接池
+title: Configure access, routing, and pooling
+---
+
+# Configure access, routing, and pooling
+
+{/* cspell:ignore zixy zixygateway zixygateways rfr */}
+
+Configure client access (`spec.access`), read routing (`spec.routing`), backend
+connection pooling (`spec.pool`), and client connection limits
+(`spec.frontend`) on a `ZixyGateway`.
+
+## Before you begin
+
+- Create the backend first. An `instanceRef` target must exist in the same
+  namespace as the gateway, and external `endpoints` must be reachable from
+  gateway Pods; see [Create a gateway](./10-create-gateway.mdx).
+- For `spec.access.serviceType: LoadBalancer`, confirm your cluster has a cloud
+  or bare-metal load balancer controller.
+- Plan for a rolling update whenever you edit `spec.routing`, `spec.pool`, or
+  `spec.frontend`. `zixy` reads those settings at startup, and terminating Pods
+  close active connections without draining.
+
+## Configure client access (`spec.access`)
+
+![Client access, policy-based read routing, and connection pooling showing Service separation between client port 6379 and ClusterIP-only admin port 9736, write, blocking, and replica-read paths, and the configuration rollout matrix](../assets/access-routing-pooling.svg)
+
+Each `ZixyGateway` creates two Services so client traffic stays separate from
+admin routes:
+
+- `<name>` exposes the Redis® Serialization Protocol (RESP) port `6379`
+  (`redis`). Its type, NodePort, and annotations come from `spec.access`.
+- `<name>-admin` exposes `spec.observability.port` (default `9736`, port name
+  `admin`, label `app.kubernetes.io/component: admin`). It always stays
+  `ClusterIP` and never inherits `spec.access.annotations`, so using
+  `LoadBalancer` or `NodePort` never exposes unauthenticated `/metrics`,
+  `/healthz`, or `/readyz` off-cluster.
+
+| Field | Allowed values | Default | Behavior |
+| --- | --- | --- | --- |
+| `spec.access.serviceType` | `ClusterIP`, `NodePort`, `LoadBalancer` | `ClusterIP` | Kubernetes Service type for `<name>`. |
+| `spec.access.nodePort` | `0`–`65535` | Unset (auto-allocated) | Pins the node port for `NodePort`. When unset or `0`, Kubernetes allocates a port and the operator preserves it across reconciles while `serviceType` stays `NodePort` or `LoadBalancer`. |
+| `spec.access.annotations` | `map[string]string` | Empty | Annotations applied to `<name>` (for example, cloud load balancer annotations). |
+
+<Directive type="info" title="Dual-stack binding and NetworkPolicy">
+Both the client listener (`:6379`) and admin listener
+(`:<spec.observability.port>`) bind `::` inside gateway Pods (`IPV6_V6ONLY=0`,
+falling back to `0.0.0.0` on IPv4-only kernels).
+
+Restrict the admin port with a Kubernetes `NetworkPolicy` selecting
+`app.kubernetes.io/name: zixy-gateway` and
+`app.kubernetes.io/instance: <name>`. Allow port `6379` from application
+clients, and allow `spec.observability.port` (default `9736`) only from
+Prometheus, kubelet probes, and, for multi-site gateways, `zixy-operator`. The
+operator does not create this policy.
+</Directive>
+
+### Expose via `LoadBalancer` with annotations
+
+Load balancer annotations depend on your cloud provider or load balancer
+controller:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: internal-cache-gw
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Redis
+      name: my-cluster
+  access:
+    serviceType: LoadBalancer
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-internal: "true"
+  replicas: 2
+EOF
+```
+
+### Expose via `NodePort`
+
+Omit `spec.access.nodePort` to let Kubernetes allocate a port automatically, or
+pin a free port inside the cluster's NodePort range:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: nodeport-cache-gw
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Valkey
+      name: my-valkey
+  access:
+    serviceType: NodePort
+    nodePort: 30379
+  replicas: 2
+EOF
+```
+
+If `nodePort` is outside the cluster's allowed range or already allocated to
+another Service, Kubernetes rejects the Service update. The operator reports
+`SpecAccepted=False` (`RejectedByAPIServer`) and keeps serving the last
+accepted configuration. A new gateway has no accepted configuration to keep, so
+no Deployment is created and `status.phase` stays `Failed` until you fix the
+port.
+
+## Configure read routing (`spec.routing`)
+
+Read routing in `zixy` is policy-based rather than a percentage split. Eligible
+reads follow node role, liveness, latency, and replication freshness, while
+writes and transactions always go to the primary. Per-client `READONLY` and
+`READWRITE` commands still apply on top of the gateway policy.
+
+The three enum fields use `zixy`'s `snake_case` values verbatim, and
+`maxReplicaLag` is converted to integer milliseconds:
+
+| Field | Allowed values | Default | Rendered `zixy` key | Behavior |
+| --- | --- | --- | --- | --- |
+| `spec.routing.readFrom` | `primary_only`, `prefer_replica`, `replica_only`, `nearest` | `primary_only` | `read_routing.read_from` | Selects which node class serves read commands. |
+| `spec.routing.replicaSelector` | `score_based`, `round_robin`, `least_in_flight`, `nearest_rtt` | `score_based` | `read_routing.replica_selector` | Chooses among a shard's eligible replicas. |
+| `spec.routing.maxReplicaLag` | Duration `>= 0s` | `"0s"` | `read_routing.max_replica_lag` (ms) | Excludes replicas whose self-reported replication lag exceeds this threshold. `"0s"` disables the lag check (liveness and role checks still apply). See runtime caveats below. |
+| `spec.routing.onNoReplica` | `fallback_primary`, `error_reply` | `fallback_primary` | `read_routing.on_no_replica` | Applies only with `readFrom: replica_only`: action when no replica is eligible. All other modes fall back to the primary. |
+
+### `readFrom` modes
+
+- `primary_only` (default): sends every read to the primary.
+- `prefer_replica`: sends reads to an eligible replica when one exists, falling
+  back to the primary otherwise.
+- `replica_only`: sends reads only to eligible replicas and applies
+  `onNoReplica` (`fallback_primary` or `error_reply`) when none is eligible.
+- `nearest`: currently behaves like `prefer_replica` because `zixy` does not
+  compare primary and replica round-trip time (RTT). To pick the lowest-latency
+  replica, use `prefer_replica` with `replicaSelector: nearest_rtt`.
+
+### Replica selectors and `maxReplicaLag` caveats
+
+`replicaSelector` picks among a shard's eligible replicas:
+
+- `round_robin` rotates reads across eligible replicas within each client
+  connection.
+- `nearest_rtt` sends a shard's replica reads to the replica with the lowest
+  probe RTT.
+- `score_based` (default) currently routes to the replica with the lowest
+  reported replication lag.
+- `least_in_flight` currently has no live in-flight data, so it always picks
+  the first eligible replica.
+
+For `maxReplicaLag`, `zixy` computes lag only from
+`master_repl_offset - slave_repl_offset` inside each replica's own `INFO`
+reply. It does not compare against the primary's offset and does not check
+`master_link_status`, so a lagging or disconnected replica can report `0` lag
+and stay eligible.
+
+<Directive type="warning" title="Readiness impact of replica_only with error_reply">
+With `readFrom: replica_only` and `onNoReplica: error_reply`, a gateway Pod's
+`/readyz` probe succeeds only while every primary has an eligible replica.
+Losing the last eligible replica of any shard marks all gateway Pods NotReady
+and removes them from the client Service for writes too. Do not use this
+combination on a backend without replicas (such as a managed standalone `Redis`
+instance), or new Pods will never become ready.
+</Directive>
+
+### Replica availability by backend topology
+
+- `cluster` and `sentinel` (`Valkey` `failover`) backends discover replicas
+  dynamically through topology refresh.
+- Address-based `standalone` backends (`spec.backend.mode: standalone` with
+  `endpoints`) expose static replicas only when you list replica addresses
+  after the primary in `spec.backend.endpoints`.
+- Managed `Redis` instances with `spec.arch: standalone` resolve to the single
+  read-write Service (`rfr-<instance>-read-write.<namespace>:6379`) and have no
+  separate replica endpoints.
+
+## Configure backend connection pooling (`spec.pool`)
+
+`spec.pool` controls how `zixy` allocates and retires TCP connections to
+backend nodes:
+
+| Field | Allowed values | Default | Rendered `zixy` key | Behavior |
+| --- | --- | --- | --- | --- |
+| `spec.pool.mode` | `pooled_shared`, `pooled_dedicated`, `per_client` | `pooled_shared` | `pool.mode` | Backend connection placement strategy. |
+| `spec.pool.connectTimeout` | Duration `> 0s` | `"5s"` | `pool.connect_timeout` (ms) | Bounds a single non-blocking TCP dial to a backend node. |
+| `spec.pool.idleEvictAfter` | Duration `>= 0s` | `"60s"` | `pool.idle_evict` (ms) | Closes backend connections idle for this duration, keeping one warm shared connection per pool key (database `0`). `"0s"` disables idle eviction. |
+
+### Pool modes
+
+- `pooled_shared` (default): multiplexes stateless commands from many clients
+  over shared per-backend connections. Session-binding commands (such as
+  blocking commands) automatically use dedicated backend connections.
+- `pooled_dedicated`: checks out a dedicated backend connection per client
+  request or session.
+- `per_client`: rollback alias of `pooled_dedicated` (identical behavior in
+  `zixy`).
+
+Lower-level `zixy` pool caps are not exposed on the `ZixyGateway` custom
+resource definition (CRD). They stay at `zixy`'s built-in defaults:
+`shared_per_key: 2`, `max_shared_conn_inflight: 128`,
+`worker_shared_conn_cap: 512`, `worker_dedicated_conn_cap: 128`,
+`global_backend_conn_cap: 10000`, `keep_warm_min: 1`, and
+`connect_rate_limit: 100`.
+
+## Limit client connections (`spec.frontend`)
+
+| Field | Allowed values | Default | Rendered `zixy` key | Behavior |
+| --- | --- | --- | --- | --- |
+| `spec.frontend.maxClients` | Integer `1`–`2147483647` | `10000` | `listener.max_clients` | Process-global concurrent client connection cap per gateway Pod. |
+| `spec.frontend.clientIdleTimeout` | Duration `>= 0s` | `"300s"` | `listener.client_idle_timeout` (ms) | Closes a client connection idle for this duration. `"0s"` disables idle disconnection. |
+
+`zixy-operator` renders `listener.max_clients_per_worker: 0`, so
+`spec.frontend.maxClients` is the single connection ceiling per Pod regardless
+of the CPU-derived worker count (`listener.workers: null`). To increase worker
+parallelism along with a higher `maxClients`, raise `spec.resources.limits.cpu`.
+
+## Combined example: replica reads, connection pooling, and client limits
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: read-heavy-gateway
+  namespace: default
+spec:
+  backend:
+    instanceRef:
+      kind: Valkey
+      name: my-valkey
+    topologyRefreshInterval: 15s
+  access:
+    serviceType: ClusterIP
+  routing:
+    readFrom: prefer_replica
+    replicaSelector: round_robin
+    maxReplicaLag: 5s
+  pool:
+    mode: pooled_shared
+    connectTimeout: 3s
+    idleEvictAfter: 90s
+  frontend:
+    maxClients: 20000
+    clientIdleTimeout: 120s
+  replicas: 2
+  resources:
+    requests:
+      cpu: "1"
+      memory: "512Mi"
+    limits:
+      cpu: "2"
+      memory: "1Gi"
+EOF
+```
+
+## Live updates and Pod rollouts
+
+`zixy` reads its JSON configuration once at Pod startup, so whether a spec edit
+rolls Pods depends on which Kubernetes objects change:
+
+| Change | Updates `<name>-config` (`config-checksum`)? | Updates `credential-checksum`? | Rolls gateway Pods? | Notes |
+| --- | --- | --- | --- | --- |
+| `spec.access` (`serviceType`, `nodePort`, `annotations`) | No | No | **No** | Updates `<name>` in-place; `<name>-admin` stays `ClusterIP`. |
+| `spec.replicas` | No | No | **No** | Scales Deployment replicas in-place; creates PodDisruptionBudget (PDB) when `> 1` or deletes it at `1`. |
+| `spec.routing.*`, `spec.pool.*`, `spec.frontend.maxClients`, `spec.frontend.clientIdleTimeout`, `spec.backend.topologyRefreshInterval`, `spec.observability.port` | **Yes** | No | **Yes** | Re-renders `<name>-config` and triggers a `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`). |
+| `spec.frontend.auth.mode` and `spec.frontend.auth.credential.*` | When the rendered `auth` block changes | When the mounted Secret entries change | **Yes**, if either changes | See [Configure authentication](./20-authentication.mdx). |
+| Mounted Secret data value rotation | No | **Yes** | **Yes** | ConfigMap stays byte-identical; `credential-checksum` triggers the rollout. |
+| `spec.resources`, `spec.image`, `spec.imagePullPolicy`, `spec.imagePullSecrets`, `spec.podAnnotations`, `spec.affinity`, `spec.nodeSelector`, `spec.tolerations`, `spec.securityContext` | No | No | **Yes** | Modifies the Deployment Pod template directly. |
+| `spec.switchover.policy` (multi-site only) | No | No | **No** | Written to `<name>-startup-intent` and pushed live via `POST /switch {op: "sync"}`. See [Configure automatic switchover and failback](./95-multi-site-dr/30-automatic-switchover.mdx). |
+
+<Directive type="warning" title="Connection behavior during rolling updates">
+`zixy` closes active client connections on terminating Pods after the 5-second
+`preStop` sleep without draining in-flight requests. Rolling updates start each
+replacement Pod before stopping an old one (`maxUnavailable: 0`, `maxSurge: 1`).
+Run at least `2` replicas (which also adds a PDB for node drains) and configure
+applications to reconnect automatically.
+</Directive>
+
+The Kubernetes API server rejects values that violate the CRD schema or Common
+Expression Language (CEL) rules, such as a malformed or negative duration or a
+`nodePort` above `65535`. `kubectl apply` fails immediately and the stored
+resource does not change.
+
+A stored update can still fail operator checks, such as
+`spec.resources.limits.memory` below `480Mi` or `topologyRefreshInterval`
+between `0s` and `1ms`. Kubernetes can also reject a generated object, such as
+an out-of-range `nodePort`. In either case, the operator sets
+`SpecAccepted=False` (`InvalidSpec` or `RejectedByAPIServer`), and existing
+Pods keep serving `<name>-accepted-spec` without rolling.
+
+## Verify access, routing, and pooling
+
+1. Confirm that the client Service matches `spec.access` while the admin
+   Service stays `ClusterIP`:
+
+   ```bash
+   kubectl -n default get svc read-heavy-gateway read-heavy-gateway-admin
+   ```
+
+2. Inspect the rendered `read_routing`, `pool`, and `listener` blocks in
+   `<name>-config` (all durations appear in integer milliseconds):
+
+   ```bash
+   kubectl -n default get configmap read-heavy-gateway-config \
+     -o jsonpath='{.data.config\.json}{"\n"}'
+   ```
+
+3. Verify the rollout state and checksum annotations on the Deployment:
+
+   ```bash
+   kubectl -n default get zgw read-heavy-gateway -o wide
+   kubectl -n default get deployment read-heavy-gateway \
+     -o jsonpath='{.spec.template.metadata.annotations}{"\n"}'
+   ```
+
+   Expect `PHASE` to be `Ready`. After a routing, pool, or frontend edit,
+   `gateway.middleware.alauda.io/config-checksum` changes while
+   `gateway.middleware.alauda.io/credential-checksum` stays unchanged.
+
+4. Watch client connections, backend pool usage, and capacity waits in
+   Prometheus (`zixy_active_clients`, `zixy_pool_connections`,
+   `zixy_pool_at_capacity_total`, `zixy_capacity_queue_depth`). See
+   [Monitor and alert on gateways](./75-monitoring-and-alerts.mdx).

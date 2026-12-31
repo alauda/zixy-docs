@@ -1,0 +1,165 @@
+---
+weight: 30
+i18n:
+  title:
+    zh: 使用 NetworkPolicy 限制管理端口访问
+title: Restrict admin endpoint access with NetworkPolicy
+---
+
+# Restrict admin endpoint access with NetworkPolicy
+
+{/* cspell:ignore zixy zixygateway zixygateways healthz readyz cpaas */}
+
+Restrict ingress to each gateway Pod's admin HTTP port
+(`spec.observability.port`, default `9736`) with a Kubernetes `NetworkPolicy`.
+Allow only Prometheus, `zixy-operator`, and kubelet probes on the admin port
+while keeping port `6379` open to application clients.
+
+## Why a `NetworkPolicy` is needed
+
+The `<name>-admin` Service is always `ClusterIP` and never inherits
+`spec.access.serviceType` or `spec.access.annotations`. Inside each gateway
+Pod, however, `zixy` binds `::` (falling back to `0.0.0.0` on IPv4-only
+kernels) on the admin port so kubelet probes and Prometheus can connect.
+
+Without a `NetworkPolicy`, any Pod in the cluster can query unauthenticated
+`GET /metrics`, `GET /healthz`, and `GET /readyz` directly on `<name>-admin` or
+the gateway Pod IP. Control routes such as `/switch` still require the
+operator's bearer token, which is verified against `admin.token_hash`.
+`zixy-operator` does not create a `NetworkPolicy` automatically.
+
+## Before you begin
+
+- Confirm your cluster Container Network Interface (CNI) enforces Kubernetes
+  `NetworkPolicy` resources.
+- Identify the namespaces and Pod labels for:
+  - Application clients allowed to reach port `6379`.
+  - Your Prometheus scraper Pods (for example, `cpaas-system`).
+  - `zixy-operator` Pods, running in `zixy-system` on Operator Lifecycle
+    Manager (OLM) installs or `zixy-operator-system` on Kustomize installs.
+    They carry `control-plane: controller-manager` and
+    `app.kubernetes.io/name: zixy-operator`.
+- Note how your CNI handles node-local kubelet health probes; see the CNI note
+  below.
+
+## Required ingress ports and selectors
+
+Gateway Pods for a `ZixyGateway` named `<name>` carry these selector labels:
+
+```yaml
+app.kubernetes.io/name: zixy-gateway
+app.kubernetes.io/instance: <name>
+```
+
+Allow only the required TCP ingress paths:
+
+| Port | Purpose | Allowed sources |
+| --- | --- | --- |
+| `6379` (`redis`) | Client Redis® Serialization Protocol (RESP) traffic | Application Pods (and load balancer or node ingress if `spec.access.serviceType` is `LoadBalancer` or `NodePort`). |
+| `9736` (`admin`, or custom `spec.observability.port`) | `/metrics`, `/healthz`, `/readyz`, and multi-site `/switch` routes | Prometheus scrapers, kubelet probes, and `zixy-operator` (required for multi-site orchestration). |
+
+<Directive type="warning" title="Verify kubelet probe traffic on your CNI">
+Kubelet sends `readinessProbe` (`HTTP GET /readyz`) and `livenessProbe`
+(`TCP :9736`) from the node's host network. Most CNIs (including Calico,
+Cilium, and Kube-OVN) permit host-local kubelet probes automatically, but some
+CNI configurations evaluate them against ingress rules. Check Pod readiness
+immediately after applying the policy, and add a node-CIDR `ipBlock` rule on
+port `9736` if probes begin failing.
+</Directive>
+
+## Apply the `NetworkPolicy`
+
+This policy targets a gateway named `orders-gateway` in namespace `prod-cache`.
+It allows port `6379` only from Pods labeled `access-orders-cache: "true"` in
+the same namespace, and allows port `9736` only from Prometheus and
+`zixy-operator`. Adjust namespace names, Pod labels, and `observability.port`
+to match your cluster:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orders-gateway-ingress
+  namespace: prod-cache
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zixy-gateway
+      app.kubernetes.io/instance: orders-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 6379
+      from:
+        - podSelector:
+            matchLabels:
+              access-orders-cache: "true"
+    - ports:
+        - protocol: TCP
+          port: 9736
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cpaas-system
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - prometheus
+                  - vmagent
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: zixy-system
+          podSelector:
+            matchLabels:
+              control-plane: controller-manager
+              app.kubernetes.io/name: zixy-operator
+EOF
+```
+
+The `cpaas-system` rule matches both Prometheus Operator (`prometheus`) and
+Alauda Container Platform VictoriaMetrics (`vmagent`) scrapers. If your
+cluster runs scrapers in another namespace or with different labels, adjust
+that selector to match your scraper Pods.
+
+If you run a gateway with `spec.frontend.auth.mode: None`, keep
+`spec.access.serviceType: ClusterIP` and restrict port `6379` strictly to
+trusted client Pods as shown above.
+
+## Verify the `NetworkPolicy`
+
+1. Confirm gateway Pods remain `Ready` (verifying kubelet probes still succeed):
+
+   ```bash
+   kubectl -n prod-cache get pods -l app.kubernetes.io/instance=orders-gateway
+   ```
+
+2. Confirm an unlabeled Pod cannot reach `<name>-admin:9736`:
+
+   ```bash
+   kubectl -n prod-cache run netpol-deny-check --rm -it --restart=Never \
+     --image=<curl-image> -- \
+     curl -m 3 -sS http://orders-gateway-admin:9736/metrics
+   ```
+
+   Expected result: connection timeout (`Operation timed out`).
+
+3. Confirm an authorized client Pod can still reach `<name>:6379`:
+
+   ```bash
+   kubectl -n prod-cache run netpol-allow-check --rm -it --restart=Never \
+     --labels=access-orders-cache=true \
+     --image=<redis-or-valkey-cli-image> -- \
+     redis-cli -h orders-gateway -p 6379 PING
+   ```
+
+   Expected output: `PONG` (or `NOAUTH` if client authentication is enabled,
+   which still confirms TCP reachability).
+
+4. Verify that Prometheus continues scraping `zixy_ready` and, for multi-site
+   gateways, `zixy_orchestration_sync_age_seconds` stays below `30`; see
+   [Monitor and alert on gateways](../functions/75-monitoring-and-alerts.mdx).

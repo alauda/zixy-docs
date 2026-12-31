@@ -1,0 +1,290 @@
+---
+weight: 30
+i18n:
+  title:
+    zh: 当前限制
+  additionalPrompts: |
+    The four paragraphs under the "## Trademarks" heading are required legal
+    notices. Reproduce them in English, verbatim and in the same order, exactly
+    as they appear in the source. Do not translate, reword, shorten, or drop
+    them.
+title: Current Limitations
+---
+
+# Current Limitations
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation activeredis */}
+
+The following limitations apply to Alauda Data Services Cache Proxy
+(`zixy-operator` `v1alpha1`) and the `zixy` data plane.
+
+## Platform scope, maturity, and upgrades
+
+### Supported backends
+
+Alauda Data Services Cache Proxy supports **Alauda Data Services Cache E1**
+(`Redis`, `middleware.alauda.io/v1`) and **Alauda Data Services Cache E2**
+(`Valkey`, `rds.valkey.buf.red/v1alpha1`) on Alauda Container Platform only.
+Self-managed or third-party Redis® server, Valkey® server, and generic Redis
+Serialization Protocol (RESP) deployments are not supported.
+
+Use the custom resource definition (CRD) `endpoints` field for cross-cluster
+Cache E1 or Cache E2 sites and for instances with external Sentinels, where
+`instanceRef` cannot be used.
+
+### Alpha API and upgrades
+
+`ZixyGateway` and `ZixyGatewayOperation` are pre-GA `v1alpha1` resources whose
+schema can change before general availability. There is no CRD conversion
+webhook and no in-place upgrade or downgrade path across breaking alpha builds.
+
+Moving across incompatible pre-GA builds requires backing up your manifests,
+deleting existing `ZixyGateway` resources before replacing the CRDs, and
+recreating them. Recreating a multi-site gateway resets its owner history to
+the highest-priority site.
+
+### Management interface
+
+Operator installation supports both the Alauda Container Platform Web Console
+(`Marketplace` > `OperatorHub`) and the CLI. All `ZixyGateway` and
+`ZixyGatewayOperation` workflows use `kubectl`, `redis-cli`, `valkey-cli`, and
+Kubernetes API automation. There is no Web Console workflow for gateway
+instances or switchover operations.
+
+## Data-plane commands and protocol limits
+
+The `zixy` data plane implements a subset of RESP commands across standalone,
+Sentinel, and Cluster topologies. Workloads that rely on the unsupported
+features below should not be migrated until those gaps close:
+
+| Feature or command | Current behavior |
+| --- | --- |
+| `WATCH` | Refused with a proxy error while keeping the client connection open. `MULTI`, `EXEC`, and `DISCARD` without `WATCH` are supported. |
+| Commands inside `MULTI` | `SELECT`, `CLIENT`, `CONFIG`, `INFO`, `DBSIZE`, and most proxy-handled or fan-out commands are refused inside `MULTI` and abort the transaction. `PING` and `ECHO` queue normally. `AUTH`, `HELLO`, `READONLY`, `READWRITE`, `QUIT`, and `RESET` run immediately instead of queueing, and `RESET` ends the transaction. |
+| Pub/Sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `SSUBSCRIBE`, `SUNSUBSCRIBE`, `PUBLISH`, `SPUBLISH`, and `PUBSUB` are refused with a proxy error. |
+| `WAIT` and `MONITOR` | Refused with a proxy error. |
+| `CLIENT` subcommands | Only `SETNAME`, `GETNAME`, `ID`, `SETINFO`, `CAPA`, `INFO`, and `LIST` are served. Other subcommands, including `CLIENT KILL` and `CLIENT TRACKING`, are refused. |
+| `FUNCTION` subcommands | Only `LOAD`, `DELETE`, and `FLUSH` are served in every backend mode. |
+| Omitted Redis server 7.2 commands | 24 Redis server 7.2 commands are omitted from the command table and return a proxy unsupported error. Examples include `RANDOMKEY`, `SWAPDB`, `WAITAOF`, `MIGRATE`, `ACL`, and `SLOWLOG`. |
+| Cluster `SCAN` and multi-node `KEYS` | `SCAN` is refused on every Cluster backend regardless of shard count. `KEYS` is refused when a Cluster has more than one primary. Both return a proxy error and keep the connection open. Standalone and Sentinel backends serve both. Multi-node `db 0` `DBSIZE`, `FLUSHALL`, `FLUSHDB`, `SCRIPT LOAD`/`FLUSH`/`EXISTS`/`KILL`, and `FUNCTION LOAD`/`DELETE`/`FLUSH` are served. |
+| `SELECT` and non-zero databases | `SELECT` accepts only databases `0` to `15`, even on standalone or Sentinel backends configured with more. `SELECT` to any non-zero database (`n != 0`) is rejected in `cluster` mode. Multi-node `DBSIZE` and `FLUSHDB` on non-zero databases (`db != 0`) return a proxy error. |
+| Cross-slot multi-key commands | In Cluster mode, multi-key commands spanning different hash slots return `CROSSSLOT`. |
+| `CLUSTER` subcommands | In every backend mode, only `CLUSTER KEYSLOT` and `CLUSTER INFO` are answered, and `CLUSTER INFO` reports `cluster_enabled:0`. Other subcommands (`SLOTS`, `SHARDS`, `NODES`) return `ERR This instance has cluster support disabled`. Use a standalone client rather than a Cluster-aware one. |
+
+### Credential pass-through and request limits
+
+Per-client credential pass-through to the backend (`auth.mode=pass_through`) is
+unsupported and rejected at startup. All backend connections authenticate with
+one shared service identity.
+
+`zixy` limits a single client RESP request to `128 MiB` on the wire and
+`1,048,576` arguments, including the command name.
+
+### Read-routing option limits
+
+Three read-routing options have runtime restrictions:
+
+- `routing.readFrom: nearest` currently behaves like `prefer_replica` and does
+  not compare primary latency.
+- `routing.replicaSelector: least_in_flight` does not yet track live in-flight
+  requests and picks the first eligible replica.
+- `routing.maxReplicaLag` calculates lag only from
+  `master_repl_offset - slave_repl_offset` inside each replica's own `INFO`
+  reply. It does not compare against the primary's offset or check
+  `master_link_status`, so a lagging or disconnected replica can report `0` lag
+  and remain eligible.
+
+See [Configure access, routing, and pooling](./functions/30-access-and-routing.mdx)
+for details.
+
+## Observability and logging
+
+### No structured data-plane logging
+
+`zixy` has no configurable log level or structured application log stream.
+Data-plane observability is metrics-driven via `/metrics`, plus single-line
+JSON switch events written to stderr in multi-site mode.
+
+### Unauthenticated read-only admin routes
+
+The admin HTTP listener (default port `9736`) binds `::` (or `0.0.0.0` on
+IPv4-only kernels) so kubelet probes and Prometheus can reach `/readyz`,
+`/healthz`, and `/metrics` without authentication.
+
+`/switch` and the switchover inspection endpoints require the operator's bearer
+token; gateway Pods store only its SHA-256 digest. Restrict Pod-network access
+to the admin port with a `NetworkPolicy`.
+
+## Transport, backend connections, and CRD discovery
+
+### TLS and Sentinel authentication
+
+The client listener on port `6379` accepts plaintext connections only. Restrict
+network access, especially when `spec.access.serviceType` is `NodePort` or
+`LoadBalancer`.
+
+The gateway does not connect to TLS-enabled backends or authenticate to
+Sentinel nodes. Referencing a `Redis` with `spec.enableTLS: true` or
+`spec.sentinel.passwordSecret` is refused. Referencing a `Valkey` with
+`spec.access.enableTLS: true`, `spec.sentinel.access.enableTLS: true`, or
+`spec.sentinel.access.defaultPasswordSecret` is also refused.
+
+### Backend `instanceRef` restrictions
+
+Referencing a `Redis` or `Valkey` instance configured with
+`spec.sentinel.sentinelReference` is refused. Configure `mode: sentinel`,
+`endpoints`, and `masterName` explicitly instead.
+
+For `Valkey`, `instanceRef` accepts `spec.arch: cluster` and
+`spec.arch: failover` only. `spec.arch: replica` is refused because it has no
+Sentinel to identify the primary.
+
+### Backend CRD discovery at startup
+
+`zixy-operator` probes the `Redis`, `ActiveRedisMesh`, `Valkey`, and `User`
+CRDs once at startup through the RESTMapper. Installing `redis-operator` or
+`valkey-operator` after `zixy-operator` requires restarting `zixy-operator`
+before `instanceRef` lookups succeed.
+
+## Multi-site and switchover limits
+
+### Cache E2 (`Valkey`) multi-site orchestration
+
+Alauda Data Services Cache E2 (`Valkey`) instances do not provide active-redis
+replication and are refused under `switchover.orchestration: Operator`.
+Multi-site `Valkey` gateways run only with `switchover.orchestration: None` and
+a fixed `staticOwner`, where nothing switches automatically or through
+`ZixyGatewayOperation`.
+
+With admission webhooks enabled, creating an orchestrated `Valkey` gateway is
+denied directly. Without webhooks, the site stays `Pending` with the refusal in
+`status.sites[].message` and `SitesInSync` becomes `False`. The `SitesAccepted`
+condition depends on whether `serviceID` is already set:
+
+- On a new gateway where a site omits `serviceID`, `SitesAccepted` is `False`
+  with reason `ServiceIDUnknown`.
+- On a new gateway where every site sets `serviceID` in `spec`, `SitesAccepted`
+  is `Unknown` with reason `ArchitectureUnknown`.
+- Reason `ActiveRedisDisabled` appears only when a site already has a recorded
+  `serviceID`.
+
+### Active-redis requirements and `HotStandby`
+
+Orchestrated multi-site switching (`ActiveActive` or `HotStandby`) requires
+every site to run Redis server 7.2 (`7.2` or `7.2.*`) with the active-redis
+module loaded and a distinct `service_id` in `0..15`.
+
+`HotStandby` (`peerof`) pairs switch only through a `ZixyGatewayOperation`.
+Automatic switching and automatic failback are blocked (`effectiveMode:
+Manual`, `effectiveModeReason: hot_standby`). For a planned `Switchover`, keep
+replication running from the owner to the target and reverse or remove the link
+after the switch succeeds. For a `Failover`, fence the old primary and remove
+or reverse the link first. See
+[Run manual switchover operations](./functions/95-multi-site-dr/20-manual-operations.mdx).
+
+### Failover safety and client behavior (ECO-2547 and ECO-2548)
+
+`--enable-auto-failover` defaults to `false` (ECO-2547). Because failover does
+not drain in-flight requests, a write sent just before failover can arrive late
+at the old owner. Once replication reconnects, that late write can overwrite a
+confirmed write on the new owner. Manual `Failover` carries the same risk.
+
+During a site outage and unplanned failover, active client connections can drop
+and in-flight requests can return an `outcome unknown` error. Separately,
+individual requests sent around or after failover can receive no reply (known
+defect ECO-2548). Applications must configure read and command timeouts,
+support automatic reconnection, and retry only idempotent commands after an
+`outcome unknown` error or a timeout.
+
+### Inter-site latency and default timeouts
+
+Planned switchover write pauses grow with inter-site round-trip time (RTT). At
+around `200ms` RTT or higher, the default `spec.switchover.timeouts`
+(`drain: 5s`, `gate: 2s`, `readBarrier: 2s`, `hold: 10s`, `maxPrepare: 30s`)
+can be too short. Planned `Switchover` or `Failback` operations may then be
+refused or aborted. Increase these timeouts together while keeping
+`drain + gate + readBarrier < hold <= maxPrepare`.
+
+At very high RTT (such as `500ms`), gateway Pods in the same location as a
+failed owner site may also fail to reach the majority agreement required for
+automatic failover.
+
+### Automatic failback prerequisites
+
+Even when `--enable-auto-failover=true` is enabled in a test environment,
+automatic failback requires three conditions:
+
+- `effectiveMode` is `Auto`.
+- The operator runs at least **2 replicas** (otherwise blocked with
+  `operator_replicas_lt_2`).
+- The `active-redis` module build (`redis-modules`) exposes the ECO-1119
+  fields: per-link `session_id`, per-link `apply_errors_dropped`, and
+  `activeredis_recovery_ready_provisional`. Released Cache E1 `v5.1.0` and
+  `v5.1.1` evaluate to `auto_failback_unsupported`; automatic failback requires
+  unreleased `v5.1.2`, `v5.2.0`, or another build carrying those fields.
+
+### Shared credentials, scale, and lifecycle
+
+`zixy` holds one backend credential (`auth.service_user` and
+`auth.service_secret`), so every site in a multi-site `ZixyGateway` must share
+the same backend username and password value.
+
+`spec.sites` accepts 2 to 16 sites (`serviceID` `0..15`). Inside `zixy`, the
+convergence gate and replication reader support up to 16 slot-holding primaries
+per site.
+
+Deleting and recreating a multi-site `ZixyGateway` erases `status.switchover`;
+the recreated gateway starts traffic on the site with the highest `priority`.
+When removing a site from `spec.sites`, it remains in `status.sites`
+(`Removing`) until traffic leaves it and Pods roll out. Do not delete the
+underlying backend instance before removal finishes, or planned removal can
+block.
+
+## Resources, rollouts, and naming
+
+### Memory floor and CPU-derived workers
+
+`zixy` computes its process memory budget as `min(4 GiB, floor(0.40 *
+cgroup_memory_limit))` and refuses to start below `192 MiB`. With admission
+webhooks installed, creating a gateway with `spec.resources.limits.memory`
+below `480Mi` is refused. On update, the request is admitted with a warning,
+`SpecAccepted` becomes `False`, and the gateway keeps running its last accepted
+spec. The default memory limit is `1Gi`.
+
+`ZixyGateway` has no worker or thread count field. `zixy` derives worker count
+automatically from the container CPU cgroup quota (`spec.resources.limits.cpu`).
+
+### Rollout connection drops and PodDisruptionBudget (PDB)
+
+`zixy` performs ordered resource cleanup on `SIGTERM` and does not drain
+in-flight client requests. Run at least 2 replicas (the default) on Kubernetes
+1.30 or newer, or Kubernetes 1.29 with the `PodLifecycleSleepAction` feature
+gate enabled. Older clusters silently drop the 5-second `preStop`
+`SleepAction`, so rollouts drop more connections.
+
+`zixy-operator` creates a PDB (`maxUnavailable: 1`) only when
+`spec.replicas > 1` and deletes any existing PDB when scaled down to `1`.
+
+### Gateway name length limit
+
+`metadata.name` must be a valid DNS-1035 label of at most 57 characters:
+lowercase letters, digits, and `-`, starting with a letter and ending with a
+letter or digit. This keeps the companion admin Service `<name>-admin` within
+Kubernetes's 63-character Service name limit.
+
+## Trademarks
+
+Redis® is a registered trademark of Redis Ltd. Any rights therein are reserved
+to Redis Ltd. Any use by Alauda is for referential purposes only and does not
+indicate any sponsorship, endorsement or affiliation between Redis Ltd. and
+Alauda.
+
+Alauda is an independent vendor. This product is not affiliated with, endorsed
+by, or sponsored by Redis Ltd. All trademarks are the property of their
+respective owners and are used here for identification purposes only.
+
+Valkey® is a registered trademark of LF Projects, LLC.
+
+Alauda is an independent vendor. This product is not affiliated with, endorsed
+by, or sponsored by LF Projects, LLC. All trademarks are the property of their
+respective owners and are used here for identification purposes only.

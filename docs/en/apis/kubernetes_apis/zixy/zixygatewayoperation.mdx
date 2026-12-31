@@ -1,0 +1,57 @@
+---
+weight: 20
+i18n:
+  title:
+    en: ZixyGatewayOperation
+title: ZixyGatewayOperation
+---
+
+# ZixyGatewayOperation
+
+{/* cspell:ignore zixy zixygatewayoperation zixygatewayoperations */}
+
+`ZixyGatewayOperation` (plural `zixygatewayoperations`, short name `zgwop`) is
+the namespaced custom resource in `gateway.middleware.alauda.io/v1alpha1` that
+requests one manual action on a multi-site `ZixyGateway`.
+
+The target gateway must use `spec.switchover.orchestration: Operator`.
+Operations against a single-backend gateway or one with `orchestration: None`
+are rejected at admission or finish as `Refused` with reason `NotOrchestrated`.
+Keeping operations in a separate resource lets you grant switchover permissions
+without granting gateway edit permissions.
+
+`spec` is immutable after creation, except `spec.cancel` can move from `false`
+to `true`. Finished operations are deleted once `--operation-ttl` (default
+`168h`) has elapsed since `status.finishedAt`; setting `0` keeps them
+indefinitely.
+
+## Main specification fields
+
+| Field | Purpose | Constraints |
+| --- | --- | --- |
+| `spec.gatewayRef` | Target `ZixyGateway` in the same namespace (`name`, optional `uid`). | Required. Setting `uid` blocks replay against a recreated gateway of the same name. |
+| `spec.type` | Operation to run: `Switchover`, `Failover`, `Failback`, `AcceptOwner`, or `ClearIntegrityAlarm`. | Required. |
+| `spec.from` | Owner site observed before submitting. For `AcceptOwner` when the gateway's `status.switchover.phase` is `Unconfirmed`, the site that should own traffic. | Required for all types except `ClearIntegrityAlarm`, where it is forbidden. |
+| `spec.to` | Target destination site. | Required for `Switchover` and `Failover`; optional for `Failback`; forbidden for `AcceptOwner` and `ClearIntegrityAlarm`. |
+| `spec.site` | Site whose latched integrity alarm is cleared. | Required for `ClearIntegrityAlarm`; forbidden for all other types. |
+| `spec.expectedGeneration` | Routing generation observed before submitting (`>= 1`), read from `status.switchover.generation`. For a `Failover` replacing a failover being committed, use `status.switchover.attempt.generation`. | Required; refused as `StaleGeneration` if not current. Every switch attempt consumes one generation, blocking replays. `ClearIntegrityAlarm` does not consume a generation. |
+| `spec.reason` | Audit note (max 1024 characters). | Required for `ClearIntegrityAlarm` and whenever `force: true` on `Switchover`, `Failover`, or `Failback`. |
+| `spec.force` | Overrides a latched integrity alarm on the target for `Switchover`, `Failover`, and `Failback`, and overrides a `SitesNotAccepted` refusal for `Failover` only (default `false`). | Never skips the convergence precheck, convergence gate, or read barrier of a planned switch. |
+| `spec.startDeadlineSeconds` | Expiration window before acceptance (default `300`, minimum `1`). | Unaccepted operations expire as `Expired` with reason `StartDeadlineExceeded`. |
+| `spec.cancel` | Aborts an unaccepted operation, one waiting to start, or a switch in `Preparing` or `Gated` in the gateway's `status.switchover.phase` (default `false`). Has no effect from `Committing` onward, so an accepted `Failover` cannot be cancelled. | One-way transition: once `true`, cannot return to `false`. |
+
+## Status fields
+
+| Field | Meaning |
+| --- | --- |
+| `status.phase` | Operation lifecycle phase: `Pending` (initial default), `Running`, `Succeeded`, `Aborted`, `Refused`, `Superseded`, or `Expired`. |
+| `status.reason` | Machine-readable outcome code, such as `Committed`, `FailedOver`, `OwnerAccepted`, `IntegrityAlarmCleared`, `OwnerMismatch`, `StaleGeneration`, `SitesNotAccepted`, `PrecheckFailed`, `Cancelled`, `ReplacedByFailover`, or `StartDeadlineExceeded`. |
+| `status.message` | Human-readable explanation of the phase and reason. |
+| `status.generation` | Routing generation of the switch attempt. For an accepted `ClearIntegrityAlarm`, or an `AcceptOwner` accepted while the gateway's `status.switchover.phase` is `Serving`, this is the gateway's current generation. Unset if the operation was refused, expired, cancelled before starting, or is waiting for an automatic attempt to abort (`WaitingForAbort`). |
+| `status.target` | Site the operation acts on: the switch target, accepted owner, or alarm-cleared site. For a `Failback` without `spec.to`, set once the switch starts. Unset if refused, expired, or cancelled before acceptance. |
+| `status.startedAt` | Timestamp when `zixy-operator` accepted the operation. Unset if never accepted. |
+| `status.finishedAt` | Timestamp when the operation reached a terminal phase. |
+| `status.postCommitCheck` | Result of the post-commit target identity check after a planned switch: `Match`, `Mismatch`, or `Unreadable`. Informational only; never changes routing. |
+| `status.lateAcknowledgements` | Gateway Pods that acknowledged a failover after the initial delivery wave. |
+
+<K8sCrd name="zixygatewayoperations.gateway.middleware.alauda.io" />

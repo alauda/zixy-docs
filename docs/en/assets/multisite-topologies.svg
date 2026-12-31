@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1218" viewBox="0 0 1760 1218" role="img" aria-labelledby="title desc">
+<defs>
+<marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#2563EB"/></marker>
+<marker id="arrow-blue-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#2563EB"/></marker>
+<marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#0E7C6B"/></marker>
+<marker id="arrow-teal-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#0E7C6B"/></marker>
+<marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#7C3AED"/></marker>
+<marker id="arrow-violet-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#7C3AED"/></marker>
+<marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#D97706"/></marker>
+<marker id="arrow-amber-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#D97706"/></marker>
+<marker id="arrow-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#DC2626"/></marker>
+<marker id="arrow-red-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#DC2626"/></marker>
+<marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#64748B"/></marker>
+<marker id="arrow-slate-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#64748B"/></marker>
+<marker id="arrow-grey" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#94A3B8"/></marker>
+<marker id="arrow-grey-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#94A3B8"/></marker>
+<marker id="arrow-navy" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#16243C"/></marker>
+<marker id="arrow-navy-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#16243C"/></marker>
+<filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.05"/></filter>
+</defs>
+<rect width="1760" height="1218" fill="#FFFFFF"/>
+<title id="title">Multi-Site ZixyGateway Architectures · Active-Active vs Hot Standby vs Static Owner</title>
+<desc id="desc">Side-by-side comparison of ActiveActive mesh, HotStandby peerof, and Static Owner multi-site gateway architectures on Alauda Data Services Cache E1 and E2.</desc>
+<text x="880.0" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="33" font-weight="700" fill="#16243C" text-anchor="middle">Multi-Site Gateway Architectures · Active-Active vs Hot Standby</text>
+<text x="880.0" y="88" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="400" fill="#55637A" text-anchor="middle">Single active owner routing over 2–16 sites with Alauda Data Services Cache E1 (Redis® server 7.2 active-redis)</text>
+<rect x="1471" y="26" width="249" height="26" rx="13.0" fill="#F3EEFF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="1595.5" y="43.55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#7C3AED" text-anchor="middle">spec.sites + spec.switchover</text>
+<rect x="40" y="120" width="820" height="740" rx="16" fill="#F7FAFD" stroke="#D8E3F0" stroke-width="1.6"/>
+<text x="62" y="152" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#16243C" text-anchor="start">Active-Active Mesh (architecture: ActiveActive)</text>
+<text x="62" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">Cache E1 (Redis server 7.2) · spec.activeRedis.mode: mesh</text>
+<rect x="665" y="134" width="177" height="26" rx="13.0" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="753.5" y="151.55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#2563EB" text-anchor="middle">Manual + Gated Auto</text>
+<rect x="72" y="194" width="340" height="84" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="86" y="210" width="24" height="20" rx="3.5"/><line x1="86" y1="216" x2="110" y2="216"/><path d="M92 221 L96 224 L92 227" fill="none" stroke-linecap="round" stroke-linejoin="round"/><line x1="98" y1="227" x2="104" y2="227" stroke-linecap="round"/></g>
+<text x="118" y="225" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">Application Clients</text>
+<text x="88" y="249" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single endpoint: &lt;name&gt;:6379</text>
+<text x="88" y="268" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Unaware of multi-site switchover</text>
+<rect x="460" y="194" width="368" height="84" rx="12" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#7C3AED" stroke-width="1.7" fill="#FFFFFF"><circle cx="486" cy="221" r="8.5"/><circle cx="486" cy="221" r="3.5" fill="#7C3AED" stroke="none"/><line x1="486" y1="209" x2="486" y2="213" stroke-linecap="round"/><line x1="486" y1="229" x2="486" y2="233" stroke-linecap="round"/><line x1="474" y1="221" x2="478" y2="221" stroke-linecap="round"/><line x1="494" y1="221" x2="498" y2="221" stroke-linecap="round"/></g>
+<text x="506" y="225" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">zixy-operator (Orchestrator)</text>
+<text x="476" y="249" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Probes INFO activeredis &amp; ActiveRedisMesh</text>
+<text x="476" y="268" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Drives Switchover / Failover / Failback</text>
+<rect x="180" y="316" width="480" height="96" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="201" y="331" width="10" height="8" rx="2"/><rect x="195" y="345" width="10" height="8" rx="2"/><rect x="207" y="345" width="10" height="8" rx="2"/><path d="M206 339 V342 M200 345 V342 H212 V345" fill="none" stroke-linecap="round"/></g>
+<text x="226" y="347" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">ZixyGateway Pods (3 Replicas)</text>
+<rect x="547" y="328" width="101" height="23" rx="11.5" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="597.5" y="343.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">Owner: dc-a</text>
+<text x="196" y="371" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single active owner: dc-a | GEN: 1 | SWITCH: Serving</text>
+<text x="196" y="390" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Holds one shared backend identity across all sites</text>
+<text x="196" y="409" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Live policy push via POST /switch sync (no rollout)</text>
+<path d="M242 278 V316" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path d="M644 278 V296 H560 V316" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+<rect x="559.0" y="284.0" width="98" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="608" y="300.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="600" fill="#7C3AED" text-anchor="middle">POST /switch</text>
+<rect x="66" y="476" width="240" height="210" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="80" y="492" width="24" height="10" rx="2.5"/><circle cx="86" cy="497" r="1.6" fill="#2563EB" stroke="none"/><line x1="91" y1="497" x2="100" y2="497" stroke-linecap="round"/><rect x="80" y="504" width="24" height="10" rx="2.5"/><circle cx="86" cy="509" r="1.6" fill="#2563EB" stroke="none"/><line x1="91" y1="509" x2="100" y2="509" stroke-linecap="round"/></g>
+<text x="112" y="507" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">Site dc-a</text>
+<rect x="237" y="488" width="57" height="23" rx="11.5" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="265.5" y="503.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">OWNER</text>
+<text x="82" y="531" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Priority: 100</text>
+<text x="82" y="551" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Service ID: 0</text>
+<text x="82" y="571" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Cache E1 Redis 7.2</text>
+<text x="82" y="591" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Sentinel or Cluster</text>
+<text x="82" y="611" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Active client writes</text>
+<text x="82" y="631" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">health: Up</text>
+<rect x="330" y="476" width="240" height="210" rx="12" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#0E7C6B" stroke-width="1.6" fill="#FFFFFF"><rect x="344" y="492" width="24" height="10" rx="2.5"/><circle cx="350" cy="497" r="1.6" fill="#0E7C6B" stroke="none"/><line x1="355" y1="497" x2="364" y2="497" stroke-linecap="round"/><rect x="344" y="504" width="24" height="10" rx="2.5"/><circle cx="350" cy="509" r="1.6" fill="#0E7C6B" stroke="none"/><line x1="355" y1="509" x2="364" y2="509" stroke-linecap="round"/></g>
+<text x="376" y="507" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">Site dc-b</text>
+<rect x="502" y="488" width="56" height="23" rx="11.5" fill="#E9F8F4" stroke="#0E7C6B" stroke-width="1.2"/>
+<text x="530.0" y="503.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B" text-anchor="middle">Peer</text>
+<text x="346" y="531" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Priority: 50</text>
+<text x="346" y="551" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Service ID: 1</text>
+<text x="346" y="571" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Cache E1 Redis 7.2</text>
+<text x="346" y="591" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Sentinel or Cluster</text>
+<text x="346" y="611" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Mesh peer (hot)</text>
+<text x="346" y="631" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">health: Up</text>
+<rect x="594" y="476" width="240" height="210" rx="12" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#0E7C6B" stroke-width="1.6" fill="#FFFFFF"><rect x="608" y="492" width="24" height="10" rx="2.5"/><circle cx="614" cy="497" r="1.6" fill="#0E7C6B" stroke="none"/><line x1="619" y1="497" x2="628" y2="497" stroke-linecap="round"/><rect x="608" y="504" width="24" height="10" rx="2.5"/><circle cx="614" cy="509" r="1.6" fill="#0E7C6B" stroke="none"/><line x1="619" y1="509" x2="628" y2="509" stroke-linecap="round"/></g>
+<text x="640" y="507" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">Site dc-c</text>
+<rect x="766" y="488" width="56" height="23" rx="11.5" fill="#E9F8F4" stroke="#0E7C6B" stroke-width="1.2"/>
+<text x="794.0" y="503.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B" text-anchor="middle">Peer</text>
+<text x="610" y="531" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Priority: 25</text>
+<text x="610" y="551" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Service ID: 2</text>
+<text x="610" y="571" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Cache E1 Redis 7.2</text>
+<text x="610" y="591" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Sentinel or Cluster</text>
+<text x="610" y="611" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Mesh peer (hot)</text>
+<text x="610" y="631" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">health: Up</text>
+<path d="M300 412 V444 H186 V476" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<rect x="128.0" y="432.0" width="116" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="186" y="448.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="600" fill="#2563EB" text-anchor="middle">Active traffic</text>
+<path d="M420 412 V476" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-slate)"/>
+<path d="M540 412 V444 H714 V476" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-slate)"/>
+<rect x="540.5" y="432.0" width="199" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="640" y="448.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="600" fill="#64748B" text-anchor="middle">Health &amp; replication probes</text>
+<path d="M186 686 V726 H450 V686" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)" marker-start="url(#arrow-violet-back)"/>
+<path d="M450 686 V726 H714 V686" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)" marker-start="url(#arrow-violet-back)"/>
+<path d="M130 686 V758 H770 V686" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#arrow-violet)" marker-start="url(#arrow-violet-back)"/>
+<rect x="265.5" y="746.0" width="369" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="450" y="762.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#7C3AED" text-anchor="middle">Bidirectional active-redis mesh (Oplog + Gossip)</text>
+<rect x="66" y="788" width="768" height="52" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="84" y="811" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="700" fill="#16243C" text-anchor="start">Switching:</text>
+<text x="162" y="811" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Manual Switchover / Failover / Failback. Eligible for Auto mode when --enable-auto-failover=true.</text>
+<text x="84" y="830" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="700" fill="#16243C" text-anchor="start">SiteRemoval:</text>
+<text x="174" y="830" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Operator runs planned switch automatically when the active owner is removed from spec.sites.</text>
+<rect x="900" y="120" width="820" height="740" rx="16" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.6"/>
+<text x="922" y="152" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#92400E" text-anchor="start">Hot Standby Pair (architecture: HotStandby)</text>
+<text x="922" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">Cache E1 (Redis server 7.2) · spec.activeRedis.mode: peerof</text>
+<rect x="1590" y="134" width="112" height="26" rx="13.0" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="1646.0" y="151.55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#D97706" text-anchor="middle">Manual Only</text>
+<rect x="932" y="194" width="340" height="84" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="946" y="210" width="24" height="20" rx="3.5"/><line x1="946" y1="216" x2="970" y2="216"/><path d="M952 221 L956 224 L952 227" fill="none" stroke-linecap="round" stroke-linejoin="round"/><line x1="958" y1="227" x2="964" y2="227" stroke-linecap="round"/></g>
+<text x="978" y="225" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">Application Clients</text>
+<text x="948" y="249" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single endpoint: &lt;name&gt;:6379</text>
+<text x="948" y="268" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">All writes stay on single upstream</text>
+<rect x="1320" y="194" width="368" height="84" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#D97706" stroke-width="1.7" fill="#FFFFFF"><path d="M1346 209 L1357 213 V221 C1357 227 1351 231 1346 233 C1341 231 1335 227 1335 221 V213 Z" stroke-linejoin="round"/><path d="M1342 221 L1345 224 L1351 218" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="1366" y="225" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">zixy-operator (Manual Guard)</text>
+<text x="1336" y="249" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">effectiveMode: Manual (hot_standby)</text>
+<text x="1336" y="268" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Refuses Auto even if flag is enabled</text>
+<rect x="1040" y="316" width="480" height="96" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="1061" y="331" width="10" height="8" rx="2"/><rect x="1055" y="345" width="10" height="8" rx="2"/><rect x="1067" y="345" width="10" height="8" rx="2"/><path d="M1066 339 V342 M1060 345 V342 H1072 V345" fill="none" stroke-linecap="round"/></g>
+<text x="1086" y="347" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">ZixyGateway Pods (2+ Replicas)</text>
+<rect x="1407" y="328" width="101" height="23" rx="11.5" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="1457.5" y="343.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">Owner: dc-a</text>
+<text x="1056" y="371" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single active owner: dc-a | GEN: 1 | AUTO: Manual</text>
+<text x="1056" y="390" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Switched exclusively by ZixyGatewayOperation</text>
+<text x="1056" y="409" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Waits at human gate if owner is removed</text>
+<path d="M1102 278 V316" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<path d="M1504 278 V296 H1420 V316" fill="none" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+<rect x="1409.0" y="284.0" width="118" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="1468" y="300.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="600" fill="#D97706" text-anchor="middle">Manual ops only</text>
+<rect x="940" y="476" width="330" height="210" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="954" y="492" width="24" height="10" rx="2.5"/><circle cx="960" cy="497" r="1.6" fill="#2563EB" stroke="none"/><line x1="965" y1="497" x2="974" y2="497" stroke-linecap="round"/><rect x="954" y="504" width="24" height="10" rx="2.5"/><circle cx="960" cy="509" r="1.6" fill="#2563EB" stroke="none"/><line x1="965" y1="509" x2="974" y2="509" stroke-linecap="round"/></g>
+<text x="986" y="507" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">Site dc-a (Upstream)</text>
+<rect x="1201" y="488" width="57" height="23" rx="11.5" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="1229.5" y="503.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">OWNER</text>
+<text x="956" y="531" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Priority: 100 | Service ID: 0</text>
+<text x="956" y="552" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Cache E1 Redis 7.2 (Sentinel / Cluster)</text>
+<text x="956" y="573" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Primary writer receiving client traffic</text>
+<text x="956" y="594" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Keep link running for planned Switchover</text>
+<text x="956" y="615" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Fence primary first for emergency Failover</text>
+<rect x="1350" y="476" width="330" height="210" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#D97706" stroke-width="1.6" fill="#FFFFFF"><rect x="1364" y="492" width="24" height="10" rx="2.5"/><circle cx="1370" cy="497" r="1.6" fill="#D97706" stroke="none"/><line x1="1375" y1="497" x2="1384" y2="497" stroke-linecap="round"/><rect x="1364" y="504" width="24" height="10" rx="2.5"/><circle cx="1370" cy="509" r="1.6" fill="#D97706" stroke="none"/><line x1="1375" y1="509" x2="1384" y2="509" stroke-linecap="round"/></g>
+<text x="1396" y="507" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C" text-anchor="start">Site dc-b (Downstream)</text>
+<rect x="1596" y="488" width="72" height="23" rx="11.5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="1632.0" y="503.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#D97706" text-anchor="middle">Standby</text>
+<text x="1366" y="531" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Priority: 50 | Service ID: 1</text>
+<text x="1366" y="552" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Cache E1 Redis 7.2 (Sentinel / Cluster)</text>
+<text x="1366" y="573" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">ActiveRedisConnection -&gt; dc-a proxy</text>
+<text x="1366" y="594" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Hot standby consuming Oplog stream</text>
+<text x="1366" y="615" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Reverse/remove link in redis-operator</text>
+<path d="M1190 412 V444 H1105 V476" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<rect x="1047.0" y="432.0" width="116" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="1105" y="448.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="600" fill="#2563EB" text-anchor="middle">Active traffic</text>
+<path d="M1370 412 V444 H1515 V476" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-slate)"/>
+<rect x="1439.5" y="432.0" width="151" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="1515" y="448.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="600" fill="#64748B" text-anchor="middle">Probes / gate check</text>
+<path d="M1270 582 H1350" fill="none" stroke="#7C3AED" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+<rect x="1279.5" y="542.0" width="61" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="1310" y="558.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#7C3AED" text-anchor="middle">peerof</text>
+<path d="M1105 686 V740 H1515 V686" fill="none" stroke="#7C3AED" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+<rect x="1030.5" y="728.0" width="559" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="1310" y="744.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#7C3AED" text-anchor="middle">Unidirectional active-redis peerof Oplog (manual reversal outside gateway)</text>
+<rect x="940" y="788" width="740" height="52" rx="10" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.3"/>
+<text x="958" y="811" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="700" fill="#16243C" text-anchor="start">Planned Switchover:</text>
+<text x="1098" y="811" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Keep dc-a -&gt; dc-b link running during gate; reverse/remove link in redis-operator after commit.</text>
+<text x="958" y="830" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="700" fill="#16243C" text-anchor="start">Emergency Failover:</text>
+<text x="1098" y="830" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Fence dc-a and break/reverse peerof link first, then submit manual Failover operation.</text>
+<rect x="40" y="888" width="1680" height="146" rx="16" fill="#F3FBF9" stroke="#B7E4D8" stroke-width="1.6"/>
+<text x="62" y="920" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#0E7C6B" text-anchor="start">Static Owner Pattern (orchestration: None · staticOwner: &lt;site&gt;)</text>
+<text x="62" y="942" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">Used for Alauda Data Services Cache E2 (Valkey® technology) multi-site gateways or Cache E1 instances without active-redis replication</text>
+<rect x="1477" y="902" width="225" height="26" rx="13.0" fill="#E9F8F4" stroke="#0E7C6B" stroke-width="1.2"/>
+<text x="1589.5" y="919.55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#0E7C6B" text-anchor="middle">Cache E2 / Static Routing</text>
+<rect x="66" y="952" width="490" height="66" rx="12" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
+<text x="82" y="978" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#16243C" text-anchor="start">No Orchestration &amp; No Replication Probe</text>
+<text x="82" y="1000" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Skips Redis server 7.2 &amp; active-redis checks; all ZixyGatewayOperations refused</text>
+<rect x="596" y="952" width="510" height="66" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="1.8" filter="url(#card-shadow)"/>
+<text x="612" y="978" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#16243C" text-anchor="start">Alauda Data Services Cache E2 Boundary</text>
+<text x="612" y="1000" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Cache E2 has no active-redis module -&gt; refused under orchestration: Operator</text>
+<rect x="1146" y="952" width="548" height="66" rx="12" fill="#FFFFFF" stroke="#64748B" stroke-width="1.8" filter="url(#card-shadow)"/>
+<text x="1162" y="978" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#16243C" text-anchor="start">Changing staticOwner</text>
+<text x="1162" y="1000" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Re-renders config &amp; triggers RollingUpdate without draining (no /switch)</text>
+<path d="M288.0 1066 H334.0" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<text x="344.0" y="1071" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="500" fill="#16243C" text-anchor="start">Active client traffic</text>
+<path d="M536.0 1066 H582.0" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)" marker-start="url(#arrow-violet-back)"/>
+<text x="592.0" y="1071" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="500" fill="#16243C" text-anchor="start">active-redis replication (mesh / peerof)</text>
+<path d="M936.0 1066 H982.0" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#arrow-slate)"/>
+<text x="992.0" y="1071" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="500" fill="#16243C" text-anchor="start">Health &amp; convergence probes</text>
+<path d="M1232.0 1066 H1278.0" fill="none" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+<text x="1288.0" y="1071" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="500" fill="#16243C" text-anchor="start">Manual-only guard path</text>
+<text x="880.0" y="1108" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="middle">All sites in one multi-site ZixyGateway must share the same backend username/password value and use a uniform architecture (mixing mesh and peerof is refused).</text>
+<line x1="40" y1="1144" x2="1720" y2="1144" stroke="#E2E8F0" stroke-width="1"/>
+<text x="880.0" y="1164" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748B" text-anchor="middle">Redis® is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd. Any use by Alauda is for referential purposes only and does not indicate any sponsorship, endorsement or affiliation between Redis Ltd. and Alauda.</text>
+<text x="880.0" y="1180" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748B" text-anchor="middle">Valkey® is a registered trademark of LF Projects, LLC.</text>
+<text x="880.0" y="1196" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748B" text-anchor="middle">Alauda is an independent vendor. This product is not affiliated with, endorsed by, or sponsored by Redis Ltd. or LF Projects, LLC. All trademarks are the property of their respective owners and are used here for identification purposes only.</text>
+</svg>

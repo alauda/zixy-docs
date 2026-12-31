@@ -1,0 +1,54 @@
+---
+weight: 10
+i18n:
+  title:
+    en: ZixyGateway
+title: ZixyGateway
+---
+
+# ZixyGateway
+
+{/* cspell:ignore zixy zixygateway zixygateways */}
+
+`ZixyGateway` (plural `zixygateways`, short name `zgw`) is the namespaced
+custom resource in `gateway.middleware.alauda.io/v1alpha1`. It deploys and
+manages a `zixy` gateway in front of one backend (`spec.backend`) or 2 to 16
+sites (`spec.sites`).
+
+## Main specification fields
+
+| Field | Purpose | Constraints |
+| --- | --- | --- |
+| `spec.backend` | Single backend set by `instanceRef` (`Redis` or `Valkey`), or by `mode` (`cluster`, `sentinel`, `standalone`) and `endpoints`. Optional `credential` defaults to the referenced instance's Secret; `topologyRefreshInterval` defaults to `30s`. | Mutually exclusive with `spec.sites`. `mode: sentinel` with `endpoints` requires `masterName`. |
+| `spec.sites` | List of 2 to 16 independent backend sites (`name`, unique `priority >= 1`, optional `serviceID` `0..15`, optional `maintenance`, `backend`). | Mutually exclusive with `spec.backend`; requires `spec.switchover`. With `orchestration: Operator`, every site must be Cache E1 running Redis® server 7.2 with active-redis. `Valkey` sites require `orchestration: None`. |
+| `spec.switchover` | Multi-site `orchestration` (`Operator` default, or `None` with `staticOwner`), `mode` (`Manual` default or `Auto`), `suspend`, `architecture`, `activeRedisMeshRef`, `failback`, `auto`, `timeouts`, `holdLimits`, `health`, and live-pushed `policy`. Also sets `connectionCheckInterval` (`10s`), `departedNodeGrace` (`30s`), `warmFallbackConnections` (`1`), and `policyRolloutTimeout` (`30s`). | Required with `spec.sites` (`switchover: {}` uses defaults); forbidden with `spec.backend`. Requires `timeouts.drain + timeouts.gate + timeouts.readBarrier < timeouts.hold <= timeouts.maxPrepare`. `mode: Auto` requires `orchestration: Operator` (enforced on create and update), `ActiveActive` sites, and `--enable-auto-failover=true` (default `false`). Otherwise, webhooks refuse creation and existing gateways stay at `effectiveMode: Manual`. |
+| `spec.frontend` | Client listener authentication (`auth.mode`: `Backend` default, `Password`, `None`), `maxClients` (default `10000`), and `clientIdleTimeout` (default `300s`). | `auth.credential` is required if and only if `auth.mode` is `Password`. |
+| `spec.routing` | Read routing policy (`readFrom` default `primary_only`, `replicaSelector` default `score_based`, `maxReplicaLag` default `0s`, `onNoReplica` default `fallback_primary`). | Policy-based selection rather than percentage split. |
+| `spec.pool` | Backend connection placement (`mode` default `pooled_shared`, `connectTimeout` default `5s`, `idleEvictAfter` default `60s`). | `per_client` is the rollback alias of `pooled_dedicated`. |
+| `spec.observability` | Admin HTTP port (`port` default `9736`) and optional per-gateway `serviceMonitor` (default `false`). | Per-gateway `ServiceMonitor` is skipped when the operator's cluster-wide `ServiceMonitor` is active. |
+| `spec.replicas` | Gateway Pod replica count (default `2`, minimum `1`). | At least `2` is recommended because `zixy` does not drain in-flight requests on `SIGTERM`. |
+| `spec.resources` | Gateway container CPU and memory requests and limits (defaults: requests `500m`/`512Mi`, limits `1`/`1Gi`). | When set, `limits.memory` must be at least `480Mi`. Defaults apply only when `resources` is omitted entirely. The CPU limit sets the worker count automatically. |
+| `spec.access` | Client Service configuration (`serviceType` default `ClusterIP`, optional `nodePort`, `annotations`). | Admin Service `<name>-admin` always stays `ClusterIP`. |
+| `spec.image` | Optional `zixy` image override. | Defaults to the operator's `DEFAULT_GATEWAY_IMAGE`. |
+| `spec.imagePullPolicy` | Pull policy (`Always`, `IfNotPresent`, `Never`). | Unset defaults to `IfNotPresent` at Pod build time. |
+| `spec.imagePullSecrets` | Registry pull Secrets for gateway Pods. | Standard Kubernetes `LocalObjectReference` list. |
+| `spec.podAnnotations` | Extra annotations added to gateway Pods. | Cannot override `gateway.middleware.alauda.io/config-checksum` or `gateway.middleware.alauda.io/credential-checksum`. |
+| `spec.affinity` | Pod scheduling affinity override. | Defaults to preferred pod anti-affinity across nodes (`kubernetes.io/hostname`). |
+| `spec.securityContext` | Pod security context override. | Defaults pin `runAsNonRoot: true`, UID/GID/FSGroup `65532`, and `RuntimeDefault` seccomp so init and gateway containers share tmpfs files. |
+| `spec.tolerations` | Pod tolerations. | Standard Kubernetes toleration semantics. |
+| `spec.nodeSelector` | Pod node selector. | Standard Kubernetes node selector semantics. |
+
+## Status fields
+
+| Field | Meaning |
+| --- | --- |
+| `status.phase` | Coarse lifecycle summary: `Creating`, `Ready`, or `Failed`. |
+| `status.message` | Current phase detail or blocker explanation. |
+| `status.observedGeneration` | Latest `metadata.generation` processed by reconciliation. |
+| `status.acceptedGeneration` | Latest `metadata.generation` accepted into `<name>-accepted-spec` (excluding `sites`). |
+| `status.conditions` | Conditions including `BackendResolved`, `Available`, `SpecAccepted`, `ClientAuthDisabled`, plus multi-site conditions `SitesAccepted`, `SitesInSync`, `SwitchInProgress`, `FailbackReady`, `RecommendationsDiverge`, `SwitchStuck`, and `UnknownWriter`. |
+| `status.backend` | Resolved single-backend `instance` reference (when `instanceRef` is used), engine, version, topology mode, endpoints, and Sentinel master name. Omitted in multi-site mode. |
+| `status.sites` | Working copy of each site (`phase`: `Pending`, `Active`, `Removing`; `message`; `priority`; settled `serviceID`; `maintenance`; resolved backend), plus observed `health`, `capability`, `upstreams`, `integrityAlarm`, `routingReady`, and `meshPhase`. |
+| `status.switchover` | Authoritative compare-and-swap (CAS) decision record and live switchover state. Tracks `owner`, `generation`, `phase`, `architecture`, `effectiveMode`, `effectiveModeReason`, `attempt`, `acceptedOperation`, `siteRemoval`, `episode`, `failback`, `pendingQuorum`, `watermark`, `lastPrecheck`, `lastSwitch`, `history`, `unknownWriters`, `replicas`, `policyVersion`, and `policyHash`. |
+
+<K8sCrd name="zixygateways.gateway.middleware.alauda.io" />

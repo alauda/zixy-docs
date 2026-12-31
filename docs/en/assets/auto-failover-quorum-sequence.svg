@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1740" height="1100" viewBox="0 0 1740 1100" role="img" aria-labelledby="title desc">
+<defs>
+<marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#2563EB"/></marker>
+<marker id="arrow-blue-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#2563EB"/></marker>
+<marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#0E7C6B"/></marker>
+<marker id="arrow-teal-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#0E7C6B"/></marker>
+<marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#7C3AED"/></marker>
+<marker id="arrow-violet-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#7C3AED"/></marker>
+<marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#D97706"/></marker>
+<marker id="arrow-amber-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#D97706"/></marker>
+<marker id="arrow-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#DC2626"/></marker>
+<marker id="arrow-red-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#DC2626"/></marker>
+<marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#64748B"/></marker>
+<marker id="arrow-slate-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#64748B"/></marker>
+<marker id="arrow-grey" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#94A3B8"/></marker>
+<marker id="arrow-grey-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#94A3B8"/></marker>
+<marker id="arrow-navy" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#16243C"/></marker>
+<marker id="arrow-navy-back" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0.8 L0.8 5 L10 9.2 z" fill="#16243C"/></marker>
+<filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.05"/></filter>
+</defs>
+<rect width="1740" height="1100" fill="#FFFFFF"/>
+<title id="title">Automatic Failover · Peer Corroboration &amp; Majority Quorum</title>
+<desc id="desc">How ActiveActive gateways combine per-Pod probing, active-redis peer corroboration, fail-closed blocked_by filtering, strict majority voting, and quorumHold dwell before automatic failover.</desc>
+<text x="870.0" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="31" font-weight="700" fill="#16243C" text-anchor="middle">Automatic Failover · Peer Corroboration &amp; Majority Quorum</text>
+<text x="870.0" y="88" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="400" fill="#55637A" text-anchor="middle">Strict multi-Pod consensus prevents single-Pod network partitions from triggering split-brain failover (ActiveActive only)</text>
+<rect x="1507" y="26" width="193" height="26" rx="13.0" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="1603.5" y="43.55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#D97706" text-anchor="middle">Default: Off (Manual)</text>
+<rect x="40" y="120" width="1660" height="566" rx="16" fill="#F7FAFD" stroke="#D8E3F0" stroke-width="1.6"/>
+<text x="62" y="152" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#16243C" text-anchor="start">Consensus &amp; Failover Decision Sequence</text>
+<text x="62" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">Every Serving tick (default 2s), zixy-operator polls all active gateway Pods deduplicated by Pod UID</text>
+<line x1="190" y1="244" x2="190" y2="656" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>
+<rect x="68" y="186" width="244" height="58" rx="10" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#DC2626" stroke-width="1.6" fill="#FFFFFF"><rect x="82" y="204" width="24" height="10" rx="2.5"/><circle cx="88" cy="209" r="1.6" fill="#DC2626" stroke="none"/><line x1="93" y1="209" x2="102" y2="209" stroke-linecap="round"/><rect x="82" y="216" width="24" height="10" rx="2.5"/><circle cx="88" cy="221" r="1.6" fill="#DC2626" stroke="none"/><line x1="93" y1="221" x2="102" y2="221" stroke-linecap="round"/></g>
+<text x="116" y="212" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#16243C" text-anchor="start">Owner Site (dc-a)</text>
+<text x="116" y="231" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Outage / Unreachable</text>
+<line x1="540" y1="244" x2="540" y2="656" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>
+<rect x="418" y="186" width="244" height="58" rx="10" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#0E7C6B" stroke-width="1.6" fill="#FFFFFF"><rect x="432" y="204" width="24" height="10" rx="2.5"/><circle cx="438" cy="209" r="1.6" fill="#0E7C6B" stroke="none"/><line x1="443" y1="209" x2="452" y2="209" stroke-linecap="round"/><rect x="432" y="216" width="24" height="10" rx="2.5"/><circle cx="438" cy="221" r="1.6" fill="#0E7C6B" stroke="none"/><line x1="443" y1="221" x2="452" y2="221" stroke-linecap="round"/></g>
+<text x="466" y="212" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#16243C" text-anchor="start">Peer Site (dc-b)</text>
+<text x="466" y="231" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Healthy Mesh Peer</text>
+<line x1="950" y1="244" x2="950" y2="656" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>
+<rect x="828" y="186" width="244" height="58" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="849" y="203" width="10" height="8" rx="2"/><rect x="843" y="217" width="10" height="8" rx="2"/><rect x="855" y="217" width="10" height="8" rx="2"/><path d="M854 211 V214 M848 217 V214 H860 V217" fill="none" stroke-linecap="round"/></g>
+<text x="876" y="212" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#16243C" text-anchor="start">zixy Pods (1..N)</text>
+<text x="876" y="231" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Independent Probers</text>
+<line x1="1440" y1="244" x2="1440" y2="656" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>
+<rect x="1318" y="186" width="244" height="58" rx="10" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#7C3AED" stroke-width="1.7" fill="#FFFFFF"><circle cx="1344" cy="215" r="8.5"/><circle cx="1344" cy="215" r="3.5" fill="#7C3AED" stroke="none"/><line x1="1344" y1="203" x2="1344" y2="207" stroke-linecap="round"/><line x1="1344" y1="223" x2="1344" y2="227" stroke-linecap="round"/><line x1="1332" y1="215" x2="1336" y2="215" stroke-linecap="round"/><line x1="1352" y1="215" x2="1356" y2="215" stroke-linecap="round"/></g>
+<text x="1366" y="212" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#16243C" text-anchor="start">zixy-operator</text>
+<text x="1366" y="231" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">Quorum &amp; Guards</text>
+<path d="M950 288 H190" fill="none" stroke="#DC2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<rect x="341.5" y="260.0" width="457" height="24" rx="6" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.1"/>
+<text x="570.0" y="276.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#DC2626" text-anchor="middle">Health probes fail (&gt;= siteDownPrimaryFraction, default 0.5)</text>
+<circle cx="932" cy="288" r="10" fill="#DC2626"/>
+<text x="932" y="293" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<path d="M950 338 H540" fill="none" stroke="#0E7C6B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<rect x="458.0" y="310.0" width="574" height="24" rx="6" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.1"/>
+<text x="745.0" y="326.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B" text-anchor="middle">Read INFO activeredis for peer corroboration (requirePeerCorroboration=true)</text>
+<circle cx="932" cy="338" r="10" fill="#0E7C6B"/>
+<text x="932" y="343" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<path d="M540 384 H950" fill="none" stroke="#0E7C6B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#arrow-teal)"/>
+<rect x="425.0" y="356.0" width="640" height="24" rx="6" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.1"/>
+<text x="745.0" y="372.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B" text-anchor="middle">peer_sees_site_down confirmed (else state=suspect, blocked_by: peer_sees_replicating)</text>
+<circle cx="558" cy="384" r="10" fill="#0E7C6B"/>
+<text x="558" y="389" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<path d="M1440 438 H950" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
+<rect x="893.5" y="410.0" width="603" height="24" rx="6" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="1195.0" y="426.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#7C3AED" text-anchor="middle">Every 2s Serving tick: GET /recommendations &amp; GET /policy across all active Pods</text>
+<circle cx="1422" cy="438" r="10" fill="#7C3AED"/>
+<text x="1422" y="443" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<path d="M950 488 H1440" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#arrow-blue)"/>
+<rect x="860.5" y="460.0" width="669" height="24" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.1"/>
+<text x="1195.0" y="476.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">Report action=failover, from=dc-a, to=dc-b, state=down, gen=G, policyVer=V, blocked_by=[]</text>
+<circle cx="968" cy="488" r="10" fill="#2563EB"/>
+<text x="968" y="493" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
+<rect x="1196" y="514" width="480" height="74" rx="10" fill="#FAF7FF" stroke="#7C3AED" stroke-width="1.6"/>
+<circle cx="1214" cy="532" r="10" fill="#7C3AED"/>
+<text x="1214" y="537" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<text x="1234" y="537" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7C3AED" text-anchor="start">Majority &gt;= floor(N/2)+1 holds for auto.quorumHold (2s)</text>
+<text x="1214" y="558" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#16243C" text-anchor="start">• Records pendingQuorum; breaks cleanly if owner recovers</text>
+<text x="1214" y="576" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">• Split / stale / unreachable Pods -&gt; RecommendationsDiverge=True</text>
+<path d="M1440 624 H950" fill="none" stroke="#DC2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-red)"/>
+<rect x="846.0" y="596.0" width="698" height="24" rx="6" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.1"/>
+<text x="1195.0" y="612.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#DC2626" text-anchor="middle">CAS Committing -&gt; POST /switch op=failover (gen=G+1) -&gt; Serving (record autoSwitchTimestamps)</text>
+<circle cx="1422" cy="624" r="10" fill="#DC2626"/>
+<text x="1422" y="629" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
+<path d="M950 646 H540" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<rect x="542.5" y="618.0" width="405" height="24" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.1"/>
+<text x="745.0" y="634.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">Route traffic to highest-priority healthy peer (dc-b)</text>
+<circle cx="932" cy="646" r="10" fill="#2563EB"/>
+<text x="932" y="651" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
+<rect x="40" y="712" width="1660" height="250" rx="16" fill="#FFFFFF" stroke="#D8E3F0" stroke-width="1.6"/>
+<text x="62" y="744" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#16243C" text-anchor="start">Fail-Closed Vote Qualification &amp; Anti-Flap Guards</text>
+<text x="62" y="766" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">A Pod vote counts ONLY when every qualification check passes; automatic switching pauses without Pod rollouts via suspend: true</text>
+<rect x="66" y="780" width="506" height="160" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#2563EB" stroke-width="1.7" fill="#FFFFFF"><path d="M92 795 L103 799 V807 C103 813 97 817 92 819 C87 817 81 813 81 807 V799 Z" stroke-linejoin="round"/><path d="M88 807 L91 810 L97 804" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="112" y="811" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Pod Vote Eligibility (All Required)</text>
+<text x="82" y="835" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• Fresh entry: now_ms &lt; evaluated_at + valid_for</text>
+<text x="82" y="856" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• Matches status.switchover.generation, policyVersion &amp; owner</text>
+<text x="82" y="877" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• action == &#x27;failover&#x27; &amp; target Active with maintenance=false</text>
+<text x="82" y="898" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• Owner site state in /policy is strictly &#x27;down&#x27;</text>
+<text x="82" y="919" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">  (never &#x27;suspect&#x27;, &#x27;degraded&#x27;, &#x27;partial&#x27;, &#x27;up&#x27;, or &#x27;unknown&#x27;)</text>
+<rect x="612" y="780" width="516" height="160" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#D97706" stroke-width="1.6" fill="#FFFFFF"><path d="M632 805 V801 A6 6 0 0 1 644 801 V805" fill="none"/><rect x="629" y="805" width="18" height="13" rx="3"/><circle cx="638" cy="811.5" r="2" fill="#D97706" stroke="none"/></g>
+<text x="658" y="811" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Fail-Closed blocked_by Filter</text>
+<text x="628" y="835" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• Failback-only tokens (outside_window, failback_backoff,</text>
+<text x="628" y="856" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">  failback_probation, failback_daily_cap, stable_period) ignored</text>
+<text x="628" y="877" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• EVERY other non-empty token disqualifies the failover vote:</text>
+<text x="628" y="898" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">  peer_sees_replicating, no_peer_corroboration, target_not_ready,</text>
+<text x="628" y="919" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">  integrity_alarm, target_maintenance, min_dwell, or unknown</text>
+<rect x="1168" y="780" width="506" height="160" rx="12" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" filter="url(#card-shadow)"/>
+<g stroke="#7C3AED" stroke-width="1.7" fill="#FFFFFF"><circle cx="1194" cy="807" r="10"/><path d="M1194 801 V807 L1198.5 809.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="1214" y="811" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Anti-Flap &amp; Emergency Controls</text>
+<text x="1184" y="835" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• auto.quorumHold (2s): continuous consensus dwell</text>
+<text x="1184" y="856" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• auto.minDwell (5m): cooldown after lastSwitchFinishedAt</text>
+<text x="1184" y="877" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• auto.maxSwitchesPerHour (3): rolling cap (budget_exhausted)</text>
+<text x="1184" y="898" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• switchover.suspend: true -&gt; instant pause, ZERO Pod rollout</text>
+<text x="1184" y="919" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">• 3+ site mesh picks next highest-priority healthy peer</text>
+<rect x="40" y="984" width="1660" height="62" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+<g stroke="#DC2626" stroke-width="1.7" fill="#FFFFFF"><path d="M72 1004 L83 1024 H61 Z" stroke-linejoin="round"/><line x1="72" y1="1011" x2="72" y2="1017" stroke-linecap="round"/><circle cx="72" cy="1021" r="1.3" fill="#DC2626" stroke="none"/></g>
+<text x="98" y="1011" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#DC2626" text-anchor="start">Production Safety Posture (ECO-2547 / ECO-2548 &amp; High RTT):</text>
+<text x="566" y="1011" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="500" fill="#16243C" text-anchor="start">Leave --enable-auto-failover=false in production until ECO-2547 is fixed; HotStandby stays Manual always.</text>
+<text x="98" y="1033" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">At very high RTT (e.g. 500ms), if the owner site in the same location as gateway Pods fails, Pods may not reach the majority agreement required for auto failover.</text>
+<text x="870.0" y="1078" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="middle">Live policy updates (spec.switchover.policy) propagate via startup-intent + POST /switch sync with zero Pod rollouts; mixed versions degrade temporarily to Manual (policy_rollout &lt;= 30s).</text>
+</svg>

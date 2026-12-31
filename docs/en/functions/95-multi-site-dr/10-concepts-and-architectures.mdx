@@ -1,0 +1,454 @@
+---
+weight: 10
+i18n:
+  title:
+    zh: 多站点概念与架构
+title: Multi-site concepts and architectures
+---
+
+# Multi-site concepts and architectures
+
+A multi-site `ZixyGateway` fronts 2 to 16 independent backend sites (`spec.sites`)
+behind one Redis® Serialization Protocol (RESP) Service endpoint. In steady
+state, all client traffic routes to a single active site called the **owner**.
+`zixy-operator` coordinates planned switchover, failover, and failback across
+gateway replicas.
+
+All multi-site configuration and switchover tasks use `kubectl`, `redis-cli`,
+and custom resources in `gateway.middleware.alauda.io/v1alpha1`.
+
+<Directive type="info" title="Alpha status and default mode">
+  `zixy-operator` is pre-GA (alpha). By default, multi-site gateways run with
+  `spec.switchover.mode: Manual`, and the operator flag `--enable-auto-failover`
+  is `false`. Read
+  [Configure automatic switchover and failback](./30-automatic-switchover.mdx)
+  before turning on automatic switching.
+</Directive>
+
+## Multi-site gateway model
+
+Set `spec.sites` (2 to 16 entries) and `spec.switchover` instead of
+`spec.backend`. You cannot set `spec.backend` and `spec.sites` together.
+`spec.switchover` is required with `spec.sites` (use `switchover: {}` for
+defaults) and forbidden with `spec.backend`.
+
+Each entry in `spec.sites` defines:
+
+| Field | Requirement | Behavior |
+| --- | --- | --- |
+| `name` | Required, 1–63 characters, unique | Identifies the site in status, operations, and metrics. |
+| `priority` | Required, `1`–`2147483647`, unique across sites | Higher values are preferred. Selects the initial owner on a new gateway and ranks failover, failback, and site-removal targets. Never inferred from YAML list order. |
+| `serviceID` | Optional, `0`–`15` | Active-redis `service_id` used to match peer replication lines in `INFO activeredis`. Auto-detected when omitted; once settled, it cannot change for that site name. |
+| `maintenance` | Optional, default `false` | Excludes the site from automatic failover, automatic failback, and automatic site-removal target selection. |
+| `backend` | Required (`instanceRef` or `mode` + `endpoints`) | References a same-namespace Alauda Data Services Cache E1 (`Redis`) or Cache E2 (`Valkey`) resource, or cross-cluster `standalone`, `sentinel` (requires `masterName`), or `cluster` endpoints. |
+
+### Shared backend identity
+
+All sites in one `ZixyGateway` share a single backend identity
+(`auth.service_user` and `auth.service_secret` in `zixy`). Every site must
+resolve to the same username and password, compared by Secret content rather
+than Secret name.
+
+A site configured with explicit `endpoints` can omit `backend.credential` and
+inherit credentials resolved from the other sites. Gateway Pods mount one site's
+Secret chosen deterministically by site name, so changing the owner or
+reordering `spec.sites` never changes the Pod template or rolls Pods. For
+client-to-gateway authentication (`spec.frontend.auth.mode`), see
+[Configure authentication](../20-authentication.mdx).
+
+## Multi-site architectures and orchestration modes
+
+![Multi-site ZixyGateway architectures comparing Active-Active mesh, manual-only Hot Standby peerof over Alauda Data Services Cache E1 (Redis® server 7.2), and Static Owner orchestration None for Alauda Data Services Cache E2 (Valkey® technology)](../../assets/multisite-topologies.svg)
+
+`ZixyGateway` supports three multi-site patterns controlled by
+`spec.switchover.orchestration` and `spec.switchover.architecture`:
+
+| Pattern | `orchestration` | `architecture` | Backend replication | Switching behavior |
+| --- | --- | --- | --- | --- |
+| Active-Active mesh | `Operator` (default) | `ActiveActive` | active-redis mesh (`spec.activeRedis.mode: mesh`) | Manual `Switchover`, `Failover`, and `Failback` via `ZixyGatewayOperation`. Automatic failover requires `--enable-auto-failover=true` and `mode: Auto`. Automatic failback also requires `failback.mode: Auto`, 2+ operator replicas, and backend module support. Moves traffic automatically on owner-site removal. |
+| Hot Standby pair | `Operator` (default) | `HotStandby` | active-redis primary/standby (`spec.activeRedis.mode: peerof`) | **Manual only.** Replication reversal happens outside the gateway in `redis-operator`. With webhooks enabled, creation rejects `Auto`. Without webhooks or on updates, the gateway runs in `effectiveMode: Manual` (`hot_standby`) and waits for manual switches before removing an owner site. |
+| Static Owner | `None` | Not used | None required | No orchestration. Traffic routes to `spec.switchover.staticOwner` (required with `None`, forbidden otherwise). All `ZixyGatewayOperation` requests are refused (`NotOrchestrated`). Changing `staticOwner` rolls Pods without draining. |
+
+### Active-Active (`ActiveActive`) vs Hot Standby (`HotStandby`)
+
+`zixy` itself does not interpret `architecture`. Only `zixy-operator` uses it to
+control whether automatic switching is permitted.
+
+In `ActiveActive` mode, every site must belong to an active-redis mesh. When
+probed with `INFO activeredis`, every primary on every site must report an
+`activeredis_mesh_health` value other than `disabled`.
+
+In `HotStandby` mode, sites use asymmetric primary/standby replication
+(`peerof`). In `INFO activeredis`, `activeredis_mesh_health` is absent or
+`disabled`, and `# activeredis_upstream` includes an `activeredis_peer_*` line.
+On a `Redis` resource, this mode is set by `spec.activeRedis.mode: peerof`, or
+by an empty mode when `spec.activeRedis` is present.
+
+While `architecture` is unsettled, `zixy-operator` treats the gateway as
+`HotStandby` and blocks automatic switching. `SitesAccepted` reports `Unknown`
+(`ArchitectureUnknown`), or `False` (`ServiceIDUnknown`) if a site is also
+missing its `serviceID`.
+
+### Optional status checks with `ActiveRedisMesh`
+
+For `ActiveActive` gateways whose sites belong to an Alauda Data Services Cache
+E1 `ActiveRedisMesh` (`redis.middleware.alauda.io/v1alpha1`) in the same
+namespace, `zixy-operator` reads the mesh status read-only as a slow
+cross-check. It copies member states (`alive`, `suspect`, `dead`) into
+`status.sites[].meshPhase`. When the mesh reports no state for a site's
+`serviceID`, `meshPhase` falls back to the mesh's overall `status.phase`.
+
+If `spec.switchover.activeRedisMeshRef` is omitted, the operator matches the
+`ActiveRedisMesh` belonging to the current owner's `Redis` instance. Set
+`spec.switchover.activeRedisMeshRef.name` explicitly when the owner uses
+`endpoints` or when more than one mesh matches. Missing `ActiveRedisMesh` custom
+resource definitions (CRDs) or objects do not block reconciliation.
+
+## Auto-detection of `serviceID` and `architecture`
+
+You can omit `sites[].serviceID` and `switchover.architecture` when backend
+sites already run active-redis.
+
+1. **With admission webhooks enabled**: On `CREATE`, the mutating webhook
+   resolves every `instanceRef` and Secret and dials every site's primaries. It
+   reads `INFO server` and `INFO activeredis`, verifies the replication mode,
+   and fills in missing `spec.sites[].serviceID` and
+   `spec.switchover.architecture` fields before storing the object. The webhook
+   uses `failurePolicy: Fail` with a 20-second timeout, a 15-second internal
+   budget, and 10 seconds per site. Note that `--enable-webhooks` defaults to
+   `true`, while `make deploy` and `config/default` disable webhooks; see
+   [Install](../../installation.mdx).
+2. **Without admission webhooks**: The reconciler probes sites in the background
+   and writes settled values into `status.sites[].serviceID` and
+   `status.switchover.architecture`. It does not modify `spec`.
+3. **Recorded source**: Status records where each settled value came from in
+   `status.sites[].serviceIDSource` and `status.switchover.architectureSource`
+   (`Spec`, `Instance`, or `Info`).
+4. **Persistence across updates**: Settled values stay recorded if a site
+   becomes unreachable, a replication link breaks, or the operator restarts. On
+   updates, the mutating webhook restores omitted settled fields so
+   `kubectl apply` or Server-Side Apply does not clear them. Changing a settled
+   `serviceID` on an existing site name is rejected; assign a new site name to a
+   rebuilt instance. To change a settled `architecture`, reconfigure replication
+   on every site first, then write the new `spec.switchover.architecture` value.
+
+If no site has an active replication link yet when creating a `HotStandby`
+gateway by address, set `spec.switchover.architecture: HotStandby` explicitly.
+
+## Prerequisites and Cache E2 support
+
+### Orchestrated multi-site prerequisites (`orchestration: Operator`)
+
+| Requirement | Enforced rule |
+| --- | --- |
+| Supported backend platform | **Alauda Data Services Cache E1** (`redis-operator >= v5.1.0`, recommended `>= v5.1.1`; `<= v5.0.x` is incompatible) across all sites, using `instanceRef` in-cluster or `endpoints` across clusters. Self-managed Redis servers and Alauda Data Services Cache E2 (built on Valkey® technology) are not supported for orchestrated switching. |
+| Backend engine and version | **Redis server 7.2 only** (`7.2` or `7.2.*`). Admission refuses other versions (`switching needs Redis 7.2`), and `zixy` marks unsupported sites with `status.sites[].capability: Unsupported`. |
+| active-redis module | Loaded on every primary of every site (`INFO activeredis`) with `activeredis_version` `10` or later (not `activeredis_release_version`). Each site must have a distinct `activeredis_service_id` in `0`–`15`, consistent across all its primaries. |
+| Backend user permissions | The backend user must be allowed to run `HELLO ... SETNAME`, `CLIENT LIST`, `CLIENT UNBLOCK`, `CLIENT KILL`, and, in cluster mode, `CLUSTER NODES`. |
+| Uniform replication mode | All sites must use the same architecture (`ActiveActive` mesh or `HotStandby` peerof). Mixing modes is refused (`MixedArchitecture`). |
+| Network reachability | Both the `zixy-operator` Pod and every gateway Pod must reach all backend sites directly. |
+| Connection limits | No backend TLS, no Sentinel TLS, no Sentinel password, and no external Sentinel reference (`sentinelReference`). See [Current Limitations](../../limitations.mdx). |
+| Distinct endpoints | No two sites may share a data node or the same Sentinel and `masterName`. |
+
+### Cache E2 static-only support
+
+Alauda Data Services Cache E2 (`Valkey`, `rds.valkey.buf.red/v1alpha1`) does not
+include the active-redis replication module.
+
+Under `orchestration: Operator`, referencing a `Valkey` instance or probing a
+Valkey server fails with `Site "<name>": Valkey has no active-redis: set
+orchestration to None or leave the site out.` With webhooks enabled, creation is
+rejected. Without webhooks, the site stays `Pending` with that message in
+`status.sites[].message`, and `SitesInSync` is `False`.
+
+On a new gateway created without webhooks, `SitesAccepted` reports `False`
+(`ServiceIDUnknown`) when any site lacks `serviceID`, or `Unknown`
+(`ArchitectureUnknown`) when every site sets `serviceID` in `spec`. Adding a
+`Pending` site to an already-running gateway leaves `SitesAccepted` at `True`.
+`ActiveRedisDisabled` appears only when a site already has a recorded
+`serviceID`.
+
+To front multiple `Valkey` sites (`valkey-operator >= v2.0.0`, `cluster` or
+`failover` only; `replica` is rejected), set `spec.switchover.orchestration:
+None` and `spec.switchover.staticOwner` to the active site. Replication and
+Redis server 7.2 checks are skipped and `serviceID` is optional, though any
+written or discovered `serviceID` must remain unique and consistent across
+sites.
+
+## Single-writer anti-split-brain architecture
+
+![Single-writer anti-split-brain invariants showing the authoritative CAS decision record, startup-intent ConfigMap, per-Pod generation-floor file, non-owner UnknownWriter audit loop, Unconfirmed recovery guard, and ECO-2547 failover delivery window](../../assets/anti-split-brain-invariants.svg)
+
+Under `orchestration: Operator`, five mechanisms limit and detect divergence
+between gateway replicas. Under `orchestration: None`, `zixy-operator` sends no
+`/switch` commands and skips connection and contradiction checks. Changing
+`staticOwner` rolls Pods without draining, so old and new Pods can write to
+different sites during that rollout.
+
+<Directive type="warning" title="Failover delivery window (ECO-2547)">
+  `Failover` switches Pods one by one without holding or draining in-flight
+  writes. A lagging Pod or late in-flight write can still reach the old owner
+  and overwrite newer data once replication resumes (known defect ECO-2547); see
+  [Run manual switchover operations](./20-manual-operations.mdx) for details.
+</Directive>
+
+### 1. Authoritative compare-and-swap (CAS) decision record (`status.switchover`)
+
+`ZixyGateway.status.switchover` is the single authoritative record of routing
+ownership:
+
+- `owner`: the single site receiving client traffic.
+- `generation`: a monotonic integer starting at `1`. Every switch attempt
+  (committed, failed over, or aborted) consumes one generation so replayed
+  commands and stale Pods cannot revive an old owner.
+- `phase`: `Serving`, `Preparing`, `Gated`, `Committing`, `Aborted`, or
+  `Unconfirmed`.
+
+Each decision write is a single status update checked against `resourceVersion`,
+with no retry during the same reconcile pass. The operator never sends a phase
+command (`prepare`, `quiesce`, `commit`, `failover`, `abort`) in the same pass
+that saves the decision.
+
+### 2. Startup intent (`startup-intent.json`)
+
+For every multi-site gateway, `zixy-operator` maintains a ConfigMap named
+`<name>-startup-intent` holding `startup-intent.json`, mounted read-only at
+`/etc/gateway/intent/startup-intent.json` (`routing.startup_intent_file`):
+
+```json
+{
+  "generation": 42,
+  "owner": "dc-b",
+  "policy_version": 2,
+  "policy": {
+    "target_stable_ms": 30000
+  }
+}
+```
+
+This ConfigMap is excluded from `config-checksum`. Under `orchestration:
+Operator`, changing `owner`, advancing `generation`, or tuning
+`spec.switchover.policy` never rolls Pods; live policy updates use
+`POST /switch` with `op: "sync"`.
+
+A new Pod takes `generation` from `startup-intent.json` as its generation floor.
+Under `orchestration: Operator`, it starts `closed` and serves only after
+`zixy-operator` sends the decided owner. Under `orchestration: None`, it opens
+directly on `staticOwner`. Its `generation` is monotonic and is never written
+without a confirmed `owner`.
+
+### 3. Per-Pod generation floor (`/var/run/zixy/generation-floor`)
+
+Each multi-site Pod mounts a disk-backed `emptyDir` volume (`state`,
+`sizeLimit: 1Mi`) at `/var/run/zixy` and sets
+`routing.generation_floor_file: "/var/run/zixy/generation-floor"`.
+
+`zixy` writes its highest accepted generation to this file. If the `gateway`
+container crashes and restarts inside the same Pod, it takes the higher of the
+file value and `startup-intent.json`, then rejects any command with a lower
+generation.
+
+### 4. Non-owner connection check and `UnknownWriter`
+
+Each multi-site Pod receives `POD_UID` and `POD_NAME` from the Downward API. It
+names every backend connection through `HELLO ... SETNAME` using
+`zixy:<gateway_uid>:<pod_uid>:<boot>`, where `routing.gateway_uid` is
+`ZixyGateway.metadata.uid`.
+
+Every `spec.switchover.connectionCheckInterval` (default `10s`), one `open` Pod
+inspects non-owner sites for connections carrying this gateway's UID that do not
+match any active Pod process. Examples include a force-deleted Pod or an earlier
+container process of a restarted Pod. An unreachable Pod that Kubernetes has not
+confirmed as terminated stays in the active list and triggers `SwitchStuck`
+(`Unacknowledged`) during a switch rather than `UnknownWriter`.
+
+A connection seen in **two consecutive readable checks** sets
+`UnknownWriter=True`, populates `status.switchover.unknownWriters`, and emits
+Warning event `UnknownWriterDetected`. The condition clears only after **two
+consecutive clean checks** with every non-owner site readable
+(`status.switchover.cleanConnCheckStreak`). Direct client writes that bypass the
+gateway carry no gateway UID and are not detected.
+
+### 5. Contradiction and same-name recreate guards
+
+Before planning or sending any command, `zixy-operator` compares
+`status.switchover` against every running Pod's `GET /switch` report (including
+`generation_floor`) and `startup-intent.json`. If a Pod or startup intent
+reports a higher generation or a different owner for that generation, the
+operator stops acting on the stale record. It emits `RecordContradicted` (or
+`RebuiltRecordRejected`) and moves to `phase: Unconfirmed`.
+
+One exception applies while a failover started by `AcceptOwner` is being
+delivered: if a Pod holds a higher generation, `zixy-operator` raises that
+failover's generation and emits `FailoverGenerationRaised`.
+
+On a later pass, the operator restores the owner automatically only when all
+four checks pass:
+
+- every recorded Pod answers for this gateway;
+- no Pod is held in an attempt;
+- all Pods open at the highest generation agree on one known site;
+- `startup-intent.json` does not disagree.
+
+Otherwise, submit an `AcceptOwner` operation.
+
+Deleting a `ZixyGateway` removes its owner history, so recreating it with the
+same name starts at generation `1` on the highest-priority site. To prevent old
+and new Pods from writing to different sites at once, `zixy-operator` waits
+until all Pods from the deleted predecessor terminate before creating new Pods.
+
+For admin bearer token isolation (`<name>-admin-token` vs `admin.token_hash`),
+see [Architecture](../../architecture.mdx).
+
+## Example multi-site manifests
+
+<Tabs>
+  <Tab label="Active-Active (mesh)">
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: orders-gateway
+  namespace: default
+spec:
+  replicas: 3
+  sites:
+    - name: dc-a
+      priority: 100
+      backend:
+        instanceRef:
+          kind: Redis
+          name: redis-a
+    - name: dc-b
+      priority: 50
+      backend:
+        mode: sentinel
+        endpoints:
+          - sentinel-0.dc-b.example:26379
+          - sentinel-1.dc-b.example:26379
+          - sentinel-2.dc-b.example:26379
+        masterName: mymaster
+  switchover:
+    mode: Manual
+    timeouts:
+      drain: 5s
+      gate: 8s
+      readBarrier: 4s
+      hold: 20s
+      maxPrepare: 60s
+EOF
+```
+
+  </Tab>
+  <Tab label="Hot Standby (peerof)">
+
+```bash
+kubectl -n default create secret generic sessions-password \
+  --from-literal=password='<backend-password>'
+
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: sessions-gateway
+  namespace: default
+spec:
+  replicas: 2
+  sites:
+    - name: dc-a
+      priority: 100
+      backend:
+        mode: cluster
+        endpoints:
+          - cluster-0.dc-a.example:6379
+        credential:
+          secretName: sessions-password
+    - name: dc-b
+      priority: 50
+      backend:
+        mode: cluster
+        endpoints:
+          - cluster-0.dc-b.example:6379
+  switchover:
+    architecture: HotStandby
+EOF
+```
+
+  </Tab>
+  <Tab label="Static Owner (orchestration: None)">
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: gateway.middleware.alauda.io/v1alpha1
+kind: ZixyGateway
+metadata:
+  name: reports-gateway
+  namespace: default
+spec:
+  replicas: 2
+  sites:
+    - name: dc-a
+      priority: 100
+      backend:
+        instanceRef:
+          kind: Valkey
+          name: valkey-a
+    - name: dc-b
+      priority: 50
+      backend:
+        instanceRef:
+          kind: Valkey
+          name: valkey-b
+  switchover:
+    orchestration: None
+    staticOwner: dc-a
+EOF
+```
+
+  </Tab>
+</Tabs>
+
+<Directive type="info" title="Cross-datacenter timeout sizing">
+  Default switchover timeouts (`drain: 5s`, `gate: 2s`, `readBarrier: 2s`,
+  `hold: 10s`, `maxPrepare: 30s`) assume low-latency links. For higher
+  round-trip latency (such as ~200 ms), raise `gate`, `readBarrier`, `hold`, and
+  `maxPrepare` together while keeping
+  `drain + gate + readBarrier < hold <= maxPrepare`.
+</Directive>
+
+## Verify a multi-site gateway
+
+Inspect ownership, generation, phase, effective mode, and Conditions:
+
+```bash
+kubectl -n default get zgw orders-gateway -o wide
+kubectl -n default describe zgw orders-gateway
+```
+
+Key `kubectl get zgw` columns for multi-site gateways:
+
+| Column | JSONPath | Meaning |
+| --- | --- | --- |
+| `PHASE` | `.status.phase` | Deployment lifecycle phase (`Creating`, `Ready`, `Failed`). |
+| `REPLICAS` | `.spec.replicas` | Desired gateway Pod replicas. |
+| `OWNER` | `.status.switchover.owner` | Active site receiving all client traffic. |
+| `GEN` | `.status.switchover.generation` | Current decided routing generation. |
+| `SWITCH` | `.status.switchover.phase` | Decision record phase (`Serving`, `Preparing`, `Gated`, `Committing`, `Aborted`, or `Unconfirmed`). |
+| `ARCH` (`-o wide`) | `.status.switchover.architecture` | Multi-site replication architecture (`ActiveActive` or `HotStandby`). |
+| `SWITCH-MODE` (`-o wide`) | `.status.switchover.effectiveMode` | Active switchover mode (`Manual` or `Auto`) after safety downgrades. |
+| `MESSAGE` (`-o wide`) | `.status.message` | Replica readiness summary or blocking error detail. |
+
+Confirm that `SitesInSync` and `Available` are `True`, and that every site in
+`status.sites` reports `phase: Active`, `health: Up`, and `routingReady: true`.
+With `orchestration: Operator`, `SitesAccepted` must also be `True`; it is
+absent under `orchestration: None`.
+
+## Next steps
+
+- [Run manual switchover operations](./20-manual-operations.mdx)
+- [Configure automatic switchover and failback](./30-automatic-switchover.mdx)
+- [Manage site topology changes](./40-site-lifecycle.mdx)
+- [Monitor and alert on gateways](../75-monitoring-and-alerts.mdx)
+- [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)

@@ -1,0 +1,151 @@
+---
+weight: 20
+i18n:
+  title:
+    zh: 分离网关编辑与切换权限
+title: Separate gateway editing and switchover permissions
+---
+
+# Separate gateway editing and switchover permissions
+
+{/* cspell:ignore zixy zixygateway zixygateways zixygatewayoperation zixygatewayoperations */}
+
+Alauda Data Services Cache Proxy separates `ZixyGateway` management from
+`ZixyGatewayOperation` execution into distinct ClusterRoles. Bind those roles
+to different users or groups so SRE operators can run switchovers without
+editing gateway specs, and gateway owners can update specs without triggering
+switchover operations.
+
+## Before you begin
+
+- Install `zixy-operator` so its three user ClusterRoles exist in the cluster;
+  see [Install](../installation.mdx).
+- Have cluster RBAC administration rights (`create` on `RoleBinding` or
+  `ClusterRoleBinding`).
+
+## Bundled user ClusterRoles
+
+Installation creates three ClusterRoles prefixed with `zixy-operator-`:
+
+| ClusterRole | `zixygateways` verbs | `zixygatewayoperations` verbs | Aggregated Alauda Container Platform roles |
+| --- | --- | --- | --- |
+| `zixy-operator-zixygateway-viewer-role` | `get`, `list`, `watch` (`status`: `get`) | `get`, `list`, `watch` (`status`: `get`) | `platform-auditor`, `namespace-developer` |
+| `zixy-operator-zixygateway-editor-role` | `create`, `delete`, `get`, `list`, `patch`, `update`, `watch` (`status`: `get`) | `get`, `list`, `watch` (`status`: `get`) | `platform-admin`, `cluster-admin`, `project-admin`, `namespace-admin` |
+| `zixy-operator-zixygatewayoperation-operator-role` | `get`, `list`, `watch` (`status`: `get`) | `create`, `get`, `list`, `patch`, `update`, `watch` (`status`: `get`; no `delete`) | `platform-admin`, `cluster-admin`, `project-admin`, `namespace-admin` |
+
+Two details in `zixy-operator-zixygatewayoperation-operator-role` protect
+switchover safety:
+
+- `delete` is omitted because deleting a `ZixyGatewayOperation` does not cancel
+  an in-progress switch. The operator deletes finished operations automatically
+  after `--operation-ttl` (default `168h`).
+- `patch` and `update` allow only flipping `spec.cancel` from `false` to `true`
+  because custom resource definition (CRD) Common Expression Language (CEL)
+  rules block all other spec edits after creation.
+
+## Why platform admin roles grant both write roles
+
+Both `zixy-operator-zixygateway-editor-role` and
+`zixy-operator-zixygatewayoperation-operator-role` carry Alauda Container
+Platform RBAC aggregation labels for `platform-admin`, `cluster-admin`,
+`project-admin`, and `namespace-admin`. Any subject assigned one of those
+administrator roles receives both gateway editing and switchover permissions
+automatically.
+
+To enforce separation of duties, do not grant `namespace-admin` (or higher
+platform admin roles) to day-to-day users who should hold only one function.
+Instead, bind each ClusterRole explicitly in the target namespace with a
+`RoleBinding`.
+
+<Directive type="warning" title="Gateway editors can still affect traffic indirectly">
+A user with `zixy-operator-zixygateway-editor-role` cannot submit
+`ZixyGatewayOperation` objects, but editing `spec.sites` (for example, removing
+the current owner site) or deleting the `ZixyGateway` can still move or disrupt
+traffic. Protect production `ZixyGateway` specs through GitOps or change review.
+</Directive>
+
+## Bind separate roles in a namespace
+
+Create namespace-scoped `RoleBinding` objects pointing at the bundled
+ClusterRoles. Replace `prod-cache`, `gateway-admins`, `dr-operators`, and
+`cache-auditors` with your namespace and subject names:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: zixy-gateway-editors
+  namespace: prod-cache
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: zixy-operator-zixygateway-editor-role
+subjects:
+  - kind: Group
+    name: gateway-admins
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: zixy-switchover-operators
+  namespace: prod-cache
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: zixy-operator-zixygatewayoperation-operator-role
+subjects:
+  - kind: Group
+    name: dr-operators
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: zixy-gateway-viewers
+  namespace: prod-cache
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: zixy-operator-zixygateway-viewer-role
+subjects:
+  - kind: Group
+    name: cache-auditors
+    apiGroup: rbac.authorization.k8s.io
+EOF
+```
+
+For cluster-wide delegation across all namespaces, use `ClusterRoleBinding`
+instead of `RoleBinding`.
+
+## Verify RBAC separation
+
+Use `kubectl auth can-i` impersonating each group (or an individual user) in
+the target namespace:
+
+```bash
+# Gateway editors can edit gateways, but cannot submit switchover operations
+kubectl auth can-i update zixygateways.gateway.middleware.alauda.io \
+  -n prod-cache --as=alice --as-group=gateway-admins
+kubectl auth can-i create zixygatewayoperations.gateway.middleware.alauda.io \
+  -n prod-cache --as=alice --as-group=gateway-admins
+
+# Switchover operators can submit and cancel operations, but cannot edit or delete gateways
+kubectl auth can-i create zixygatewayoperations.gateway.middleware.alauda.io \
+  -n prod-cache --as=bob --as-group=dr-operators
+kubectl auth can-i patch zixygatewayoperations.gateway.middleware.alauda.io \
+  -n prod-cache --as=bob --as-group=dr-operators
+kubectl auth can-i delete zixygatewayoperations.gateway.middleware.alauda.io \
+  -n prod-cache --as=bob --as-group=dr-operators
+kubectl auth can-i update zixygateways.gateway.middleware.alauda.io \
+  -n prod-cache --as=bob --as-group=dr-operators
+```
+
+Expected results:
+
+- `gateway-admins`: `yes` for `update zixygateways`, `no` for `create zixygatewayoperations`.
+- `dr-operators`: `yes` for `create` and `patch` on `zixygatewayoperations`, `no` for `delete zixygatewayoperations` and `update zixygateways`.
+
+For submitting and cancelling switchover operations, see
+[Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx).
