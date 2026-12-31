@@ -1495,7 +1495,8 @@ spec:
                     type: string
                 type: object
               securityContext:
-                description: SecurityContext for gateway pods.
+                description: SecurityContext for gateway pods. Gateway pods always
+                  run as non-root.
                 properties:
                   appArmorProfile:
                     description: |-
@@ -1690,6 +1691,13 @@ spec:
                         type: string
                     type: object
                 type: object
+                x-kubernetes-validations:
+                - message: 'securityContext.runAsNonRoot cannot be false: gateway
+                    pods must run as non-root'
+                  rule: '!has(self.runAsNonRoot) || self.runAsNonRoot'
+                - message: 'securityContext.runAsUser must be greater than 0: gateway
+                    pods must run as non-root'
+                  rule: '!has(self.runAsUser) || self.runAsUser > 0'
               sites:
                 description: |-
                   Sites configures multi-site routing and switchover across 2..16
