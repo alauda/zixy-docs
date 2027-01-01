@@ -374,6 +374,8 @@ highest-priority departed site, `status.switchover.episode` closes and
    delivers a confirming failover to that site across all Pods and releases
    writes held for any lost attempt.
 
+Example `AcceptOwner` operation:
+
 ```bash
 kubectl apply -f - <<'EOF'
 apiVersion: gateway.middleware.alauda.io/v1alpha1
