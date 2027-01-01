@@ -122,12 +122,16 @@ for exact builds.
   authentication, Pub/Sub, `WATCH`, `WAIT`, `MONITOR`, Cluster `SCAN`, and
   multi-node `KEYS` are unsupported. See
   [Current Limitations](./limitations.mdx).
-- **Upgrading existing 2-replica orchestrated multi-site gateways**: after
-  applying the updated `ZixyGateway` CRD, any edit (including an emergency
-  `spec.switchover.suspend: true` patch) on an existing 2-replica orchestrated
-  multi-site gateway is rejected by the `spec.replicas >= 3` CEL rule until
-  `spec.replicas` is raised to `>= 3` in the same edit. Scale existing
-  orchestrated multi-site gateways to at least `3` replicas across 3+ worker
-  nodes before upgrading.
+- **Mandatory pre-upgrade step for existing 2-replica orchestrated multi-site
+  gateways**: after applying the updated `ZixyGateway` CRD, the
+  `spec.replicas >= 3` CEL rule rejects not only spec edits (such as an
+  emergency `spec.switchover.suspend: true` patch) but, on Kubernetes 1.30 (and
+  1.29 or clusters without CRD validation ratcheting), **also rejects the
+  operator's own `status` subresource writes**—blocking all planned switchovers
+  and automatic failover until `spec.replicas` is raised to `>= 3`. Scale
+  existing orchestrated multi-site gateways to at least `3` replicas across 3+
+  worker nodes **before** upgrading the CRD (if already upgraded, set
+  `spec.replicas: 3` in the same edit as any other field such as
+  `spec.switchover.suspend: true`).
 - Breaking changes across pre-GA alpha builds have no CRD conversion webhook
   and no in-place downgrade path. See [Upgrade](./upgrade.mdx).
