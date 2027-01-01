@@ -147,6 +147,7 @@ gateway by address, set `spec.switchover.architecture: HotStandby` explicitly.
 | Backend user permissions | The backend user must be allowed to run `HELLO ... SETNAME`, `CLIENT LIST`, `CLIENT UNBLOCK`, `CLIENT KILL`, and, in cluster mode, `CLUSTER NODES`. |
 | Uniform replication mode | All sites must use the same architecture (`ActiveActive` mesh or `HotStandby` peerof). Mixing modes is refused (`MixedArchitecture`). |
 | Network reachability | Both the `zixy-operator` Pod and every gateway Pod must reach all backend sites directly. |
+| Gateway HA replicas and anti-affinity | `spec.replicas >= 3` (enforced by CRD CEL when `orchestration` is omitted or `Operator`). When `spec.affinity` is omitted, `zixy-operator` applies hard (`RequiredDuringSchedulingIgnoredDuringExecution`) hostname `PodAntiAffinity` so losing one node preserves a `2/3` quorum majority. |
 | Connection limits | No Sentinel password and no external Sentinel reference (`sentinelReference`). Backend and Sentinel TLS are supported per site (auto-derived for `instanceRef` or configured via `spec.sites[].backend.tls`; see [Configure TLS encryption and mTLS](../25-tls-encryption.mdx)). See [Current Limitations](../../limitations.mdx). |
 | Distinct endpoints | No two sites may share a data node or the same Sentinel and `masterName`. |
 
@@ -180,10 +181,12 @@ sites.
 ![Single-writer anti-split-brain invariants showing the authoritative CAS decision record, startup-intent ConfigMap, per-Pod generation-floor file, non-owner UnknownWriter audit loop, Unconfirmed recovery guard, and ECO-2547 failover delivery window](../../assets/anti-split-brain-invariants.svg)
 
 Under `orchestration: Operator`, five mechanisms limit and detect divergence
-between gateway replicas. Under `orchestration: None`, `zixy-operator` sends no
-`/switch` commands and skips connection and contradiction checks. Changing
-`staticOwner` rolls Pods without draining, so old and new Pods can write to
-different sites during that rollout.
+between gateway replicas; see
+[Switchover mechanics and decision logic](./15-switchover-mechanics.mdx) for
+the full decision pipeline, state machines, and escape-hatch rules. Under
+`orchestration: None`, `zixy-operator` sends no `/switch` commands and skips
+connection and contradiction checks. Changing `staticOwner` rolls Pods without
+draining, so old and new Pods can write to different sites during that rollout.
 
 <Directive type="warning" title="Failover delivery window (ECO-2547)">
   `Failover` switches Pods one by one without holding or draining in-flight
@@ -355,7 +358,7 @@ metadata:
   name: sessions-gateway
   namespace: default
 spec:
-  replicas: 2
+  replicas: 3
   sites:
     - name: dc-a
       priority: 100
@@ -447,6 +450,7 @@ absent under `orchestration: None`.
 
 ## Next steps
 
+- [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx)
 - [Run manual switchover operations](./20-manual-operations.mdx)
 - [Configure automatic switchover and failback](./30-automatic-switchover.mdx)
 - [Manage site topology changes](./40-site-lifecycle.mdx)

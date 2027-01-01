@@ -1,0 +1,211 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1840" height="1200" viewBox="0 0 1840 1200" role="img" aria-labelledby="title desc">
+<defs>
+<marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#2563EB"/></marker>
+<marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#0E7C6B"/></marker>
+<marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#7C3AED"/></marker>
+<marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#D97706"/></marker>
+<marker id="arrow-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#DC2626"/></marker>
+<marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#64748B"/></marker>
+<filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter>
+</defs>
+
+<rect width="1840" height="1200" fill="#FFFFFF"/>
+<title id="title">Switchover State Machine, Mid-Switch Rules &amp; Escape Hatch</title>
+<desc id="desc">Control-plane CAS phases paired with zixy participant states across planned switchover, abort, emergency failover, Unconfirmed recovery, Rule 2 owner-down handling, and bounded Committing/Aborted escape hatch.</desc>
+
+<!-- Header -->
+<text x="920" y="52" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="31" font-weight="700" fill="#16243C" text-anchor="middle">Switchover State Machine, Mid-Switch Rules &amp; Escape Hatch</text>
+<text x="920" y="84" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="400" fill="#55637A" text-anchor="middle">Control-plane status.switchover phases, data-plane participant states, Rule 2 owner-down guards, and bounded unacknowledged-Pod recovery</text>
+<rect x="1558" y="24" width="242" height="28" rx="14" fill="#FAF5FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="1679" y="42.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#7C3AED" text-anchor="middle">CAS Generation G -&gt; G + 1</text>
+
+<!-- Main State Machine Container -->
+<rect x="36" y="114" width="1768" height="638" rx="16" fill="#F7FAFD" stroke="#D8E3F0" stroke-width="1.6"/>
+<text x="60" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#16243C">Authoritative Decision-Record Phase Graph (status.switchover.phase)</text>
+<text x="60" y="168" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A">Every transition persists via resourceVersion CAS before sending POST /switch; every switch or abort consumes a monotonic generation</text>
+
+<!-- Track labels -->
+<rect x="60" y="218" width="212" height="24" rx="8" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="1.1"/>
+<text x="166" y="234" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#2563EB" text-anchor="middle">PLANNED LOSSLESS PATH</text>
+
+<rect x="60" y="534" width="240" height="24" rx="8" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.1"/>
+<text x="180" y="550" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#DC2626" text-anchor="middle">EMERGENCY &amp; RECOVERY PATHS</text>
+
+<!-- Node: Serving (left anchor) -->
+<rect x="60" y="256" width="256" height="176" rx="14" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.2" filter="url(#card-shadow)"/>
+<rect x="76" y="270" width="90" height="24" rx="12" fill="#0E7C6B"/>
+<text x="121" y="286" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">STEADY</text>
+<text x="178" y="287" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Serving</text>
+<text x="76" y="314" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B">Pods: open (new/restarted: closed)</text>
+<text x="76" y="336" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Single owner at generation G</text>
+<text x="76" y="356" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• 2s sync heartbeat &amp; vote polling</text>
+<text x="76" y="376" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• 10s non-owner UnknownWriter check</text>
+<text x="76" y="396" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Planned starts only after read-only</text>
+<text x="76" y="414" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  precheck passes (zero write pause)</text>
+
+<!-- Arrow Serving -> Preparing -->
+<path d="M316 310 H430" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#arrow-blue)"/>
+<rect x="326" y="274" width="96" height="30" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.1"/>
+<text x="374" y="288" font-family="Inter, sans-serif" font-size="10.8" font-weight="600" fill="#2563EB" text-anchor="middle">precheck OK</text>
+<text x="374" y="300" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">pin 100% Pods</text>
+
+<!-- Node: Preparing -->
+<rect x="436" y="232" width="290" height="178" rx="14" fill="#FFFFFF" stroke="#2563EB" stroke-width="2" filter="url(#card-shadow)"/>
+<rect x="452" y="246" width="84" height="24" rx="12" fill="#2563EB"/>
+<text x="494" y="262" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">PHASE 1</text>
+<text x="548" y="263" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Preparing</text>
+<text x="452" y="290" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#2563EB">Pods: preparing -&gt; drained</text>
+<text x="452" y="312" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Hold writes (&lt;=10s, 4096 / 64Mi)</text>
+<text x="452" y="332" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Drain in-flight + CLIENT UNBLOCK/KILL</text>
+<text x="452" y="352" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Convergence gate poll (100ms, &lt;=2s)</text>
+<rect x="452" y="366" width="258" height="32" rx="7" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+<text x="581" y="381" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#D97706" text-anchor="middle">drained = Point of No Return</text>
+<text x="581" y="394" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">Never auto-reverts; deadline -&gt; stuck=true</text>
+
+<!-- Arrow Preparing -> Gated -->
+<path d="M726 310 H832" fill="none" stroke="#7C3AED" stroke-width="2.4" marker-end="url(#arrow-violet)"/>
+<rect x="734" y="274" width="90" height="30" rx="6" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="779" y="288" font-family="Inter, sans-serif" font-size="10.8" font-weight="600" fill="#7C3AED" text-anchor="middle">all drained</text>
+<text x="779" y="300" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">&amp; gate passed</text>
+
+<!-- Node: Gated -->
+<rect x="838" y="232" width="290" height="178" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2" filter="url(#card-shadow)"/>
+<rect x="854" y="246" width="84" height="24" rx="12" fill="#7C3AED"/>
+<text x="896" y="262" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">PHASE 2</text>
+<text x="950" y="263" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Gated</text>
+<text x="854" y="290" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#7C3AED">Pods: quiescing -&gt; quiesced</text>
+<text x="854" y="312" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Hold reads + readBarrier (&lt;=2s)</text>
+<text x="854" y="332" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Final gate + run_id / replid / slot digest</text>
+<text x="854" y="352" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Record watermark in status.switchover</text>
+<rect x="854" y="366" width="258" height="32" rx="7" fill="#F3FBF9" stroke="#0E7C6B" stroke-width="1.2"/>
+<text x="983" y="381" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#0E7C6B" text-anchor="middle">Lossless Commit Priority</text>
+<text x="983" y="394" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">All quiesced &amp; Final=passed -&gt; Commit first</text>
+
+<!-- Arrow Gated -> Committing -->
+<path d="M1128 310 H1254" fill="none" stroke="#0E7C6B" stroke-width="2.4" marker-end="url(#arrow-teal)"/>
+<rect x="1138" y="274" width="108" height="30" rx="6" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.1"/>
+<text x="1192" y="288" font-family="Inter, sans-serif" font-size="10.8" font-weight="600" fill="#0E7C6B" text-anchor="middle">Final == passed</text>
+<text x="1192" y="300" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">CAS Committing</text>
+
+<!-- Node: Committing -->
+<rect x="1260" y="232" width="318" height="222" rx="14" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.2" filter="url(#card-shadow)"/>
+<rect x="1276" y="246" width="102" height="24" rx="12" fill="#0E7C6B"/>
+<text x="1327" y="262" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">DECIDED (NEW)</text>
+<text x="1390" y="263" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Committing</text>
+<text x="1276" y="290" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B">OpCommit (planned) / OpFailover (emerg.)</text>
+<text x="1276" y="312" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Cancel no longer possible once persisted</text>
+<text x="1276" y="332" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Pods persist generation-floor = G + 1</text>
+<text x="1276" y="352" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Normal exit: 100% active Pods ack</text>
+<text x="1276" y="372" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Escape hatch: past maxPrepare (30s) +</text>
+<text x="1276" y="390" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  &gt;=2 turns unreachable (Commit: &gt;=1;</text>
+<text x="1276" y="408" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  Failover: &gt;=N/2+1) -&gt; unacknowledgedPods</text>
+<text x="1276" y="434" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B">After finalize: startup-intent + postCommitCheck</text>
+
+<!-- Return arrow Committing -> Serving (top loop cleanly above track badges) -->
+<path d="M1578 310 H1764 V196 H300 V250" fill="none" stroke="#0E7C6B" stroke-width="2.2" stroke-dasharray="7 4" marker-end="url(#arrow-teal)"/>
+<rect x="1288" y="183" width="386" height="26" rx="6" fill="#F3FBF9" stroke="#0E7C6B" stroke-width="1.1"/>
+<text x="1481" y="200" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">Finalize -&gt; Serving (new owner, gen G+1, open episode if Failover)</text>
+
+<!-- Node: Aborted (middle-lower) -->
+<rect x="646" y="514" width="346" height="196" rx="14" fill="#FFFFFF" stroke="#D97706" stroke-width="2" filter="url(#card-shadow)"/>
+<rect x="662" y="528" width="112" height="24" rx="12" fill="#D97706"/>
+<text x="718" y="544" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">DECIDED (OLD)</text>
+<text x="786" y="545" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Aborted</text>
+<text x="662" y="572" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#D97706">OpAbort -&gt; release held writes to old owner</text>
+<text x="662" y="594" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Entered on timeout, spec.cancel, Pod join/crash,</text>
+<text x="662" y="612" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  suspend, manual Rule 2, or blocked auto Rule 2</text>
+<text x="662" y="632" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Consumes generation G + 1 (prevents replay)</text>
+<text x="662" y="652" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Escape hatch (ECO-2647): acked &gt;= 1 + &gt;=2 turns</text>
+<text x="662" y="670" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  unreachable past maxPrepare -&gt; finalize Serving</text>
+<text x="662" y="692" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#D97706">Unblocks stepServing auto-failover if owner dies</text>
+
+<!-- Arrows Preparing / Gated -> Aborted -->
+<path d="M580 410 V460 H742 V508" fill="none" stroke="#D97706" stroke-width="2.1" marker-end="url(#arrow-amber)"/>
+<path d="M926 410 V460 H878 V508" fill="none" stroke="#D97706" stroke-width="2.1" marker-end="url(#arrow-amber)"/>
+<rect x="610" y="446" width="302" height="24" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.1"/>
+<text x="761" y="462" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#D97706" text-anchor="middle">Cancel / timeout / Pod change / Manual Rule 2</text>
+
+<!-- Arrow Aborted -> Serving (routed cleanly in gap between Serving and Preparing) -->
+<path d="M646 612 H378 V396 H322" fill="none" stroke="#D97706" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrow-amber)"/>
+<rect x="404" y="596" width="128" height="32" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.1"/>
+<text x="468" y="611" font-family="Inter, sans-serif" font-size="10.8" font-weight="600" fill="#D97706" text-anchor="middle">Finalize Serving</text>
+<text x="468" y="624" font-family="Inter, sans-serif" font-size="10.2" fill="#55637A" text-anchor="middle">old owner, G+1</text>
+
+<!-- Emergency Failover path (Serving & Gated/Preparing auto Rule 2 -> Committing) -->
+<path d="M188 432 V494 H1340 V460" fill="none" stroke="#DC2626" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+<rect x="1056" y="480" width="272" height="28" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+<text x="1192" y="498" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#DC2626" text-anchor="middle">Manual/Auto Failover (non-draining)</text>
+
+<!-- Auto Rule 2 escalation arrow from Gated to emergency bus -->
+<path d="M1044 410 V494" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3"/>
+<rect x="1054" y="424" width="188" height="32" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="1148" y="438" font-family="Inter, sans-serif" font-size="10.5" font-weight="600" fill="#DC2626" text-anchor="middle">Auto Rule 2 escalation</text>
+<text x="1148" y="451" font-family="Inter, sans-serif" font-size="10" fill="#55637A" text-anchor="middle">only if target passes 5/5 gates</text>
+
+<!-- Node: Unconfirmed (bottom right / left-bottom) -->
+<rect x="1220" y="528" width="544" height="184" rx="14" fill="#FFFFFF" stroke="#DC2626" stroke-width="2" stroke-dasharray="6 3" filter="url(#card-shadow)"/>
+<rect x="1236" y="542" width="104" height="24" rx="12" fill="#DC2626"/>
+<text x="1288" y="558" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">FENCE HALT</text>
+<text x="1352" y="559" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Unconfirmed</text>
+<text x="1236" y="586" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#DC2626">Triggered on etcd rollback, status wipe, or Pod/startup-intent contradiction</text>
+<text x="1236" y="608" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Operator halts ALL commands and config renders; automatic failback latched (status_lost)</text>
+<text x="1236" y="628" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Auto-rebuilds ONLY if all Pods answer, none held, all open agree, startup-intent agrees</text>
+<text x="1236" y="648" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Otherwise requires AcceptOwner -&gt; confirming failover (gen = max(G+1, now.Unix()) if any Pod dead)</text>
+<text x="1236" y="668" font-family="Inter, sans-serif" font-size="11.8" font-weight="600" fill="#DC2626">• Escape hatch DISABLED during confirmingOwner / lossUnaccepted (requires 100% convergence)</text>
+<text x="1236" y="692" font-family="Inter, sans-serif" font-size="11.5" fill="#55637A">Conditions: SwitchStuck=True (OwnerUnconfirmed), ZixySwitchOwnerUnconfirmed (critical)</text>
+
+<!-- Arrow Unconfirmed -> Committing -->
+<path d="M1492 528 V460" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow-red)"/>
+<rect x="1502" y="482" width="166" height="24" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="1585" y="498" font-family="Inter, sans-serif" font-size="10.8" font-weight="600" fill="#DC2626" text-anchor="middle">AcceptOwner confirming FO</text>
+
+<!-- Bottom Detail Cards: Rule 2 & Escape Hatch -->
+<rect x="36" y="776" width="868" height="342" rx="16" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" filter="url(#card-shadow)"/>
+<rect x="56" y="794" width="150" height="24" rx="12" fill="#7C3AED"/>
+<text x="131" y="810" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">RULE 2 · ECO-2649</text>
+<text x="218" y="811" font-family="Inter, sans-serif" font-size="17.5" font-weight="700" fill="#16243C">Mid-Switch Owner-Down Behavior (Preparing / Gated)</text>
+
+<rect x="56" y="832" width="828" height="72" rx="10" fill="#F3FBF9" stroke="#A7F3D0" stroke-width="1.2"/>
+<text x="72" y="854" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#0E7C6B">1. Gated Completion Priority (Lossless Wins First)</text>
+<text x="72" y="875" font-family="Inter, sans-serif" font-size="12" fill="#16243C">In Gated, if all pinned participants are already quiesced with Final == "passed", zixy-operator commits</text>
+<text x="72" y="893" font-family="Inter, sans-serif" font-size="12" fill="#55637A">losslessly BEFORE running Rule 2 — preventing a late owner drop from aborting a finished switch.</text>
+
+<rect x="56" y="916" width="828" height="82" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="72" y="938" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#D97706">2. Manual Switchover / Failback Never Auto-Escalates</text>
+<text x="72" y="959" font-family="Inter, sans-serif" font-size="12" fill="#16243C">If attempt.Trigger == Manual, owner-down aborts cleanly to Serving (OpAbort, Operation AttemptAborted)</text>
+<text x="72" y="977" font-family="Inter, sans-serif" font-size="12" fill="#55637A">instead of silently converting a lossless manual request into a lossy failover. In mode: Auto, normal</text>
+<text x="72" y="993" font-family="Inter, sans-serif" font-size="12" fill="#55637A">quorum failover still runs ~2s later via quorumHold (with full gates) unless suspend: true is set.</text>
+
+<rect x="56" y="1010" width="828" height="90" rx="10" fill="#FAF5FF" stroke="#DDD6FE" stroke-width="1.2"/>
+<text x="72" y="1032" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#7C3AED">3. Automatic / SiteRemoval Escalation Enforces Full Target Gates</text>
+<text x="72" y="1053" font-family="Inter, sans-serif" font-size="12" fill="#16243C">In effectiveMode: Auto, escalates to Failover (EscalatedToFailover) ONLY if target passes:</text>
+<text x="72" y="1071" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• In use, maintenance=false, zero ANY-pod or persisted integrityAlarm</text>
+<text x="72" y="1089" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Strict majority of fresh policyVersion+policyHash Pods report state=="up" &amp; 5/5 Admission=="met"</text>
+
+<!-- Right Card: Bounded Escape Hatch -->
+<rect x="936" y="776" width="868" height="342" rx="16" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8" filter="url(#card-shadow)"/>
+<rect x="956" y="794" width="176" height="24" rx="12" fill="#DC2626"/>
+<text x="1044" y="810" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">ESCAPE HATCH · ECO-2647</text>
+<text x="1144" y="811" font-family="Inter, sans-serif" font-size="17.5" font-weight="700" fill="#16243C">Bounded Committing / Aborted Finalization</text>
+
+<rect x="956" y="832" width="828" height="82" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
+<text x="972" y="854" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#DC2626">1. Preconditions (Prevents Deadlock on Lost Node Without Split-Brain)</text>
+<text x="972" y="875" font-family="Inter, sans-serif" font-size="12" fill="#16243C">• Phase is Committing or Aborted, AND NOT confirmingOwner / lossUnaccepted</text>
+<text x="972" y="893" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Elapsed past maxPrepare (30s) AND ALL remaining unacked Pods persistently unreachable &gt;= 2 turns</text>
+<text x="972" y="909" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Required acks: OpCommit / OpAbort -&gt; &gt;= 1 (all reachable); OpFailover -&gt; strict majority &gt;= floor(N/2)+1</text>
+
+<rect x="956" y="926" width="828" height="72" rx="10" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="972" y="948" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#2563EB">2. Switchover-Mode HA Scheduling Prerequisite</text>
+<text x="972" y="969" font-family="Inter, sans-serif" font-size="12" fill="#16243C">Orchestrated multi-site gateways enforce spec.replicas &gt;= 3 (CRD CEL) and default to HARD</text>
+<text x="972" y="987" font-family="Inter, sans-serif" font-size="12" fill="#55637A">RequiredDuringSchedulingIgnoredDuringExecution hostname PodAntiAffinity so losing 1 node preserves 2/3 majority.</text>
+
+<rect x="956" y="1010" width="828" height="90" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="972" y="1032" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#D97706">3. Persisted unacknowledgedPods &amp; Atomic Late-Ack Capture</text>
+<text x="972" y="1053" font-family="Inter, sans-serif" font-size="12" fill="#16243C">• Persists lastSwitch.unacknowledgedPods -&gt; SwitchUnacknowledged=True + ZixySwitchUnacknowledgedPods (critical)</text>
+<text x="972" y="1071" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Late-returning Pod: collects last_failover_ack &amp; clears unacknowledgedPods in the same CRD status write</text>
+<text x="972" y="1089" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Restarted failover Pod without ack stays in unacknowledgedPods until explicit AcceptOwner</text>
+
+<!-- Footer -->
+<line x1="36" y1="1144" x2="1804" y2="1144" stroke="#E2E8F0" stroke-width="1"/>
+<text x="920" y="1168" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" fill="#64748B" text-anchor="middle">Alauda Data Services Cache Proxy · Switchover state machine, Rule 2 handling, and bounded escape hatch verified against zixy-operator and zixy</text>
+</svg>

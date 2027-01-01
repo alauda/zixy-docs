@@ -25,8 +25,11 @@ traffic leaves a removed owner before its configuration is dropped. Under
   (`0`–`15`) per site, and one replication mode (`ActiveActive` mesh or
   `HotStandby` peerof).
 - Plan for client reconnects during rollouts: `zixy` does not drain in-flight
-  requests on `SIGTERM`, so run at least 2 replicas (`spec.replicas: 2`) to keep
-  service available during rolling updates.
+  requests on `SIGTERM`, so run at least 2 replicas for single-backend or
+  `orchestration: None` gateways, and at least 3 replicas (`spec.replicas >= 3`,
+  enforced by custom resource definition (CRD) Common Expression Language (CEL)
+  with default hard hostname `PodAntiAffinity`) for orchestrated multi-site
+  gateways (`orchestration: Operator`).
 
 ## How `status.sites` separates edits from live traffic
 
@@ -73,7 +76,7 @@ metadata:
   name: lifecycle-gateway
   namespace: default
 spec:
-  replicas: 2
+  replicas: 3
   sites:
     - name: dc-a
       priority: 100
@@ -227,7 +230,7 @@ sites switches between `spec.backend` and `spec.sites` + `spec.switchover`.
      name: lifecycle-gateway
      namespace: default
    spec:
-     replicas: 2
+     replicas: 3
      sites:
        - name: dc-a
          priority: 100
@@ -443,5 +446,6 @@ The transition is complete when:
 ## Next steps
 
 - [Multi-site concepts and architectures](./10-concepts-and-architectures.mdx)
+- [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx)
 - [Run manual switchover operations](./20-manual-operations.mdx)
 - [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)

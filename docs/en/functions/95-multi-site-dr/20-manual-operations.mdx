@@ -38,11 +38,14 @@ record. Finished operations are deleted automatically after `--operation-ttl`
 
 <Directive type="warning" title="Failover does not drain in-flight writes">
   `Failover` switches routing immediately without holding or draining client
-  writes. Unreplicated writes on the old owner are absent on the new owner. A
-  write sent just before failover can also reach the old owner late and
-  overwrite a confirmed write on the new owner once replication resumes (known
-  defect ECO-2547). Use planned `Switchover` whenever the current owner is
-  reachable.
+  writes. Unreplicated writes on the old owner are absent on the new owner.
+  While `zixy` applies `SO_LINGER{1, 0}` and Linux `TCP_USER_TIMEOUT` (`15s`)
+  to discard local send-queue retransmits (`ECO-2547`), a write already
+  acknowledged into the old owner's kernel receive buffer before failover can
+  still execute late and overwrite a confirmed write on the new owner once
+  replication resumes. Use planned `Switchover` whenever the current owner is
+  reachable; see
+  [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx).
 </Directive>
 
 ## RBAC separation
@@ -396,17 +399,21 @@ EOF
 ## Clear a latched integrity alarm with `ClearIntegrityAlarm`
 
 When a site reports new replication apply errors, `zixy` latches an integrity
-alarm in memory. `zixy-operator` reflects it as
-`status.sites[].integrityAlarm: true`, emits Warning event `IntegrityAlarm`, and
-blocks non-forced switches to that site until the alarm is cleared.
+alarm (`apply_errors_increased`). Under `orchestration: Operator`,
+`zixy-operator` persists `status.sites[].integrityAlarm: true` monotonically,
+emits Warning event `IntegrityAlarm`, triggers the critical
+`ZixySiteIntegrityAlarm` alert, and blocks automatic failover, automatic
+failback, and non-forced switches targeting that site until the alarm is
+cleared.
 
-<Directive type="warning" title="Integrity alarms are held per Pod in memory">
-  Each gateway Pod stores its integrity alarm in memory only. Restarting one Pod
-  clears its copy, and a rolling update clears the alarm across all Pods without
-  comparing data. Once every Pod holding the alarm restarts, the
-  `IntegrityAlarm` Kubernetes Warning event is the only remaining record, and
-  Events typically expire after 1 hour. Export Events to long-term storage and
-  compare site data before clearing or switching.
+<Directive type="info" title="Persistent integrity alarm latch">
+  Under `orchestration: Operator`, `status.sites[].integrityAlarm` persists
+  across gateway Pod crashes, restarts, and rolling updates and clears only
+  when a `ClearIntegrityAlarm` operation succeeds across all active Pods (with
+  immediate `/policy` status flush on `zixy`). Under `orchestration: None`,
+  where `ClearIntegrityAlarm` is refused, the field reflects live Pod
+  observations instead. Always compare site data before clearing or switching;
+  see [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx).
 </Directive>
 
 After verifying and reconciling data on the affected site, submit
@@ -498,6 +505,7 @@ generation `1`, expect:
 
 ## Next steps
 
+- [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx)
 - [Configure automatic switchover and failback](./30-automatic-switchover.mdx)
 - [Manage site topology changes](./40-site-lifecycle.mdx)
 - [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)

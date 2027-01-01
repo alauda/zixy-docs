@@ -18,6 +18,15 @@ recovers and catches up.
 - Confirm your gateway fronts 2 to 16 accepted `ActiveActive` (mesh) Alauda Data
   Services Cache E1 (Redis® server 7.2) sites running `redis-operator >= v5.1.0`
   (recommended `>= v5.1.1`). `HotStandby` gateways never switch automatically.
+- Run at least **3 gateway replicas** (`spec.replicas >= 3`, enforced by custom
+  resource definition (CRD) Common Expression Language (CEL) validation for
+  `orchestration: Operator`) across at least 3 worker nodes; when
+  `spec.affinity` is omitted, `zixy-operator` enforces hard hostname
+  `PodAntiAffinity` (`RequiredDuringSchedulingIgnoredDuringExecution`) so
+  losing a single node preserves strict majority quorum.
+- Review [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx)
+  for full probe boundaries, matched per-shard corroboration, escape-hatch
+  rules, and alert runbooks.
 - Configure `zixy-operator` with `--enable-auto-failover=true`. This flag is off
   by default and intended for controlled test environments only until ECO-2547
   is resolved; see [Install](../../installation.mdx).
@@ -83,7 +92,8 @@ conditions:
 
 `zixy-operator` never fails over on a single Pod's report. On every `Serving`
 tick (default `2s`), it polls all active (non-terminated) gateway Pods
-deduplicated by Pod UID. Automatic failover requires a strict majority
+deduplicated by Pod UID, excluding `Pending` Pods that have never started a
+container (`podNeverStarted`). Automatic failover requires a strict majority
 (`floor(N / 2) + 1`) to recommend the same target.
 
 ![Automatic failover peer checks and majority quorum sequence showing health probing, INFO activeredis peer checks, 2-second Serving tick polling, strict blocked_by filtering, quorumHold dwell, anti-flap guards, and ECO-2547 safety defaults](../../assets/auto-failover-quorum-sequence.svg)
@@ -96,10 +106,11 @@ check passes:
 - `GET /recommendations` returns a fresh entry (`now_ms < evaluated_at +
   valid_for`).
 - `generation` matches `status.switchover.generation`, `policy_version` matches
-  `status.switchover.policyVersion`, and `from` matches
-  `status.switchover.owner`.
-- `action` is `"failover"`, `to` is a different `Active` site, and `to` does not
-  have `sites[].maintenance: true`.
+  `status.switchover.policyVersion`, `policy_hash` matches
+  `status.switchover.policyHash`, and `from` matches `status.switchover.owner`.
+- `action` is `"failover"`, `to` is a different `Active` site with
+  `sites[].maintenance: false`, and neither any reachable Pod nor persisted
+  `status.sites[]` holds a latched `integrityAlarm` on `to`.
 - `blocked_by` contains no failover blocker; see
   [Peer checks and `blocked_by` rules](#peer-corroboration-and-fail-closed-blocked_by-semantics).
 - When the Pod's `GET /policy` report classifies the current owner, that state
@@ -139,9 +150,11 @@ highest-priority eligible site.
 By default, `spec.switchover.policy.requirePeerCorroboration` is `true`.
 
 A gateway Pod marks an unreachable owner as `down` for automatic failover only
-when healthy peer sites confirm the outage via active-redis replication
-(`peer_sees_site_down`). If the gateway loses contact with the owner without
-peer confirmation, the Pod marks the owner `suspect` (shown in
+when healthy peer sites confirm the outage on the **exact same failed
+`shard_id` set** via `INFO activeredis` (`peer_sees_site_down`, matched
+per-shard corroboration under `ECO-2648`, with an `.alive` veto across 3+ site
+meshes). If the gateway loses contact with the owner without matched peer
+confirmation, the Pod marks the owner `suspect` (shown in
 `status.sites[].health` as `Degraded`) and stamps `blocked_by` with one of two
 tokens:
 
@@ -203,12 +216,24 @@ by itself during an incident.
 - Manual preemption: submitting a manual `Switchover` or `Failback` during an
   undecided (`Preparing` or `Gated`) automatic attempt aborts the automatic
   attempt, then starts the manual operation once the abort completes.
-- Escalation to failover: suppose `effectiveMode` is `Auto` and the current
-  owner goes `down` across a majority of Pods while a planned switch (manual or
-  automatic) is in `Preparing` or `Gated`. The operator escalates immediately to
-  an automatic `Failover` to the same target. Any manual planned operation is
-  marked `Superseded` (`ReplacedByFailover`) with Warning event
-  `EscalatedToFailover`.
+- Mid-switch owner outage (Rule 2, `ECO-2649`): suppose a strict majority of
+  Pods report the current owner `down` while a planned switch is in `Preparing`
+  or `Gated`:
+  - In `Gated`, if every pinned participant is already `quiesced` with final
+    gate `"passed"`, the operator commits losslessly before running Rule 2.
+  - If the active switch is a **manual** `Switchover` or `Failback`, the
+    operator aborts cleanly back to `Serving` (`Aborted` / `AttemptAborted`)
+    instead of silently converting a lossless manual operation into a lossy
+    `Failover`. (In `Auto` mode without `suspend: true`, normal quorum failover
+    still runs once the gateway returns to `Serving` if the owner stays down
+    and gates pass.)
+  - If the active switch is an **automatic** failback or `SiteRemoval` switch
+    in `effectiveMode: Auto`, the operator escalates to `Failover`
+    (`EscalatedToFailover`) only after verifying full target admission gates
+    (fresh `PolicyVersion`/`PolicyHash`, majority target `up` + 5/5 admission
+    `met`, no `integrityAlarm`, not in `maintenance`); otherwise it aborts
+    safely (`FailoverEscalationBlocked`). See
+    [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx).
 
 ## Automatic failback policy and guards
 
@@ -379,13 +404,18 @@ Confirm:
 - `SWITCH-MODE` (in `-o wide`) shows `Auto` and `effectiveModeReason` is empty.
 - All Pods in `status.switchover.replicas` share the same `policyVersion` and
   `policyHash`.
-- Prometheus alerts from `PrometheusRule/zixy-switchover` (`ZixyAutoModeDegraded`,
+- Prometheus alerts from `PrometheusRule/zixy-switchover` (`ZixyFailoverConditionMet`
+  — which fires even during `suspend: true`, `minDwell`, or `budget_exhausted` —
+  `ZixySiteIntegrityAlarm`, `ZixySwitchUnacknowledgedPods`,
+  `ZixyLateFailoverAcknowledgement`, `ZixyAutoModeDegraded`,
   `ZixyAutoFailoverTriggered`, `ZixyAutoFailbackDisabled`) are wired to your
   alerting pipeline; see
-  [Monitor and alert on gateways](../75-monitoring-and-alerts.mdx).
+  [Monitor and alert on gateways](../75-monitoring-and-alerts.mdx) and
+  [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx).
 
 ## Next steps
 
+- [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx)
 - [Run manual switchover operations](./20-manual-operations.mdx)
 - [Manage site topology changes](./40-site-lifecycle.mdx)
 - [Monitor and alert on gateways](../75-monitoring-and-alerts.mdx)
