@@ -1918,6 +1918,15 @@ spec:
                 - message: 'securityContext.runAsUser must be greater than 0: gateway
                     pods must run as non-root'
                   rule: '!has(self.runAsUser) || self.runAsUser > 0'
+                - message: 'securityContext.runAsGroup must be greater than 0: gateway
+                    pods must run as non-root'
+                  rule: '!has(self.runAsGroup) || self.runAsGroup > 0'
+                - message: 'securityContext.fsGroup must be greater than 0: gateway
+                    pods must run as non-root'
+                  rule: '!has(self.fsGroup) || self.fsGroup > 0'
+                - message: securityContext.seccompProfile.type cannot be Unconfined
+                  rule: '!has(self.seccompProfile) || !has(self.seccompProfile.type)
+                    || self.seccompProfile.type != ''Unconfined'''
               sites:
                 description: |-
                   Sites configures multi-site routing and switchover across 2..16

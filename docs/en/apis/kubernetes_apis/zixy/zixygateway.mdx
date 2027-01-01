@@ -34,7 +34,7 @@ sites (`spec.sites`).
 | `spec.imagePullSecrets` | Registry pull Secrets for gateway Pods. | Standard Kubernetes `LocalObjectReference` list. |
 | `spec.podAnnotations` | Extra annotations added to gateway Pods. | Cannot override `gateway.middleware.alauda.io/config-checksum` or `gateway.middleware.alauda.io/credential-checksum`. |
 | `spec.affinity` | Pod scheduling affinity override. | Defaults to preferred pod anti-affinity across nodes (`kubernetes.io/hostname`). |
-| `spec.securityContext` | Pod security context override. | Defaults pin `runAsNonRoot: true`, UID/GID/FSGroup `65532`, and `RuntimeDefault` seccomp so init and gateway containers share tmpfs files. CRD validation rejects `runAsNonRoot: false` and `runAsUser <= 0`. |
+| `spec.securityContext` | Pod security context override. | Defaults pin `runAsNonRoot: true`, UID/GID/FSGroup `65532`, and `RuntimeDefault` seccomp so init and gateway containers share tmpfs files. CRD validation rejects `runAsNonRoot: false`, `runAsUser <= 0`, `runAsGroup <= 0`, `fsGroup <= 0`, and `seccompProfile.type: Unconfined`. |
 | `spec.tolerations` | Pod tolerations. | Standard Kubernetes toleration semantics. |
 | `spec.nodeSelector` | Pod node selector. | Standard Kubernetes node selector semantics. |
 
