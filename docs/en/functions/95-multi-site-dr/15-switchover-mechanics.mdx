@@ -323,13 +323,20 @@ rolling updates, orchestrated multi-site gateways (`spec.sites` with
   Language (CEL) validation enforces `spec.replicas >= 3` whenever `spec.sites`
   is set and `orchestration` is omitted or `Operator`. Single-backend gateways
   and `orchestration: None` gateways keep `replicas >= 1` (default `2`).
-- **Default hard hostname anti-affinity**: When `spec.affinity` is unset on an
-  orchestrated multi-site gateway, `zixy-operator` injects a hard
+- **Default hard hostname anti-affinity and surge-free rolling updates**: When
+  `spec.affinity` is unset on an orchestrated multi-site gateway,
+  `zixy-operator` injects a hard
   `RequiredDuringSchedulingIgnoredDuringExecution` `PodAntiAffinity` rule on
   `kubernetes.io/hostname` (single-backend and `orchestration: None` keep soft
   `PreferredDuringSchedulingIgnoredDuringExecution`). Losing any single worker
   node can therefore lose at most 1 gateway Pod, preserving at least a `2/3`
-  strict majority for quorum decisions and failover finalization. (Cluster
+  strict majority for quorum decisions and failover finalization. Whenever hard
+  pod anti-affinity is active, `zixy-operator` automatically sets the
+  Deployment rolling-update strategy to `MaxUnavailable: 1, MaxSurge: 0`
+  (instead of `MaxUnavailable: 0, MaxSurge: 1`, matching the PodDisruptionBudget
+  (PDB) `maxUnavailable: 1`), so a 3-node cluster can roll one Pod at a time
+  without deadlocking for a 4th surge node while keeping at least `replicas - 1`
+  (`>= 2`, strict majority) Pods ready throughout the rollout. (Cluster
   capacity must provide at least 3 schedulable worker nodes unless you supply a
   custom `spec.affinity`.)
 
