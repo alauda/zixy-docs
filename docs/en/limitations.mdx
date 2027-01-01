@@ -202,11 +202,14 @@ carries the same residual risk; see
 [Switchover mechanics and decision logic](./functions/95-multi-site-dr/15-switchover-mechanics.mdx).
 
 During a site outage and unplanned failover, active client connections can drop
-and in-flight requests can return an `outcome unknown` error. Separately,
-individual requests sent around or after failover can receive no reply (known
-defect ECO-2548). Applications must configure read and command timeouts,
-support automatic reconnection, and retry only idempotent commands after an
-`outcome unknown` error or a timeout.
+and in-flight requests can return an `outcome unknown` error. Under heavy load
+or high latency, requests queued in a shared backend send queue past
+`queue_timeout` (default `5s`, for example behind a slow command or
+transaction) return
+`ERR zixy backend send queue timed out (not executed; safe to retry)`, and
+occasional requests sent around failover can receive no reply. Applications
+must configure read and command timeouts, support automatic reconnection, and
+retry only idempotent commands after an `outcome unknown` error or a timeout.
 
 ### Inter-site latency and default timeouts
 

@@ -32,7 +32,7 @@ pairs switch manually only, and `Failover` does not drain in-flight writes. See
 | Declarative API | `ZixyGateway`, `ZixyGatewayOperation` | Declares single-backend or multi-site config, authentication, routing, pooling, access, switchover policy, and manual switchover requests. |
 | Admission control | Three mutating webhooks (`zixy-operator`) | Validates new gateways strictly (name length, memory floor, Secrets, backend reachability, and site replication) and fills `sites[].serviceID` and `switchover.architecture`. Keeps updates lenient for emergency edits, and checks operations without dialling sites. |
 | Reconciler & Orchestrator | `ZixyGatewayReconciler`, `OperationReconciler`, `orchestrator.Engine` | Resolves backends in read-only mode, plans site membership, renders credential-free config, and manages child objects. Persists the compare-and-swap (CAS) decision record in `status.switchover`, drives switchovers over `POST /switch`, and deletes finished operations after `--operation-ttl`. |
-| Kubernetes workload | Deployment `<name>`, Services `<name>` and `<name>-admin`, ConfigMaps `<name>-config`, `<name>-accepted-spec`, `<name>-startup-intent` (multi-site), Secret `<name>-admin-token` (multi-site), ServiceAccount `<name>` and ClusterRoleBinding `zixy-gateway-metrics-auth-<uid>` when `secureMetrics` is `true`, PodDisruptionBudget (PDB) `<name>` when `replicas > 1`, optional `cert-manager` `Certificate` `<name>-frontend-tls`, optional `ServiceMonitor` | Runs `zixy` Pods with rolling updates (`maxUnavailable: 0`, `maxSurge: 1`), preferred cross-node pod anti-affinity, isolated credential and TLS Secret mounts, and RBAC-enforced HTTPS metrics. |
+| Kubernetes workload | Deployment `<name>`, Services `<name>` and `<name>-admin`, ConfigMaps `<name>-config`, `<name>-accepted-spec`, `<name>-startup-intent` (multi-site), Secret `<name>-admin-token` (multi-site), ServiceAccount `<name>` and ClusterRoleBinding `zixy-gateway-metrics-auth-<uid>` when `secureMetrics` is `true`, PodDisruptionBudget (PDB) `<name>` when `replicas > 1`, optional `cert-manager` `Certificate` `<name>-frontend-tls`, optional `ServiceMonitor` | Runs `zixy` Pods with isolated credential and TLS Secret mounts, RBAC-enforced HTTPS metrics, soft `Preferred` hostname anti-affinity + `maxUnavailable: 0, maxSurge: 1` rolling updates for single-backend / `orchestration: None` gateways, and `replicas >= 3` + hard `Required` hostname anti-affinity + surge-free `maxUnavailable: 1, maxSurge: 0` rolling updates for orchestrated multi-site gateways. |
 | Data plane | `gateway` container (`zixy`), `render-config` init container, and `metrics-proxy` sidecar (default when `secureMetrics: true`) | Renders credentials into tmpfs at Pod startup and terminates client Redis® Serialization Protocol (RESP) traffic on plaintext port `6379` and optional TLS/mTLS port `spec.frontend.tls.port` (default `6380`). Routes commands over plaintext or TLS/mTLS to primaries or replicas, hot-reloads rotated TLS Secrets every 5 seconds with zero Pod restarts, enforces switch gates and generation floors, and serves RBAC-protected HTTPS `/metrics` on `spec.observability.metricsPort` (default `8443`) plus probes and control routes on `spec.observability.port` (default `9736`). |
 
 ### Reconcile turn and last-accepted spec
@@ -151,8 +151,17 @@ cgroup_memory_limit))`. Because `zixy` refuses to start below `192 MiB`,
 `spec.resources.limits.memory` must be at least `480Mi` (default `1Gi`).
 
 `zixy` performs ordered cleanup on `SIGTERM` without draining in-flight
-requests. To reduce client disruption during rollouts, `spec.replicas` defaults
-to `2` and Deployments roll with `maxUnavailable: 0` and `maxSurge: 1`.
+requests. For single-backend and `orchestration: None` gateways,
+`spec.replicas` defaults to `2`, anti-affinity defaults to soft
+`PreferredDuringSchedulingIgnoredDuringExecution` on `kubernetes.io/hostname`,
+and Deployments roll with `maxUnavailable: 0` and `maxSurge: 1`. Orchestrated
+multi-site gateways (`spec.sites` with `orchestration: Operator`) enforce
+`spec.replicas >= 3` via CRD Common Expression Language (CEL) validation,
+default to hard `RequiredDuringSchedulingIgnoredDuringExecution` hostname
+anti-affinity so a single-node outage preserves strict majority quorum, and
+automatically switch to surge-free `maxUnavailable: 1` and `maxSurge: 0`
+rolling updates whenever hard pod anti-affinity is active (avoiding rollout
+deadlock on a 3-node cluster while keeping `>= replicas - 1` Pods ready).
 Containers also run a 5-second `preStop` `SleepAction` inside a 30-second
 `terminationGracePeriodSeconds`, and a PDB (`maxUnavailable: 1`) is maintained
 whenever `spec.replicas > 1`.

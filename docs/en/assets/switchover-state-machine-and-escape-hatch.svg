@@ -82,27 +82,27 @@
 <text x="983" y="394" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">All quiesced &amp; Final=passed -&gt; Commit first</text>
 
 <!-- Arrow Gated -> Committing -->
-<path d="M1128 310 H1254" fill="none" stroke="#0E7C6B" stroke-width="2.4" marker-end="url(#arrow-teal)"/>
-<rect x="1138" y="274" width="108" height="30" rx="6" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.1"/>
-<text x="1192" y="288" font-family="Inter, sans-serif" font-size="10.8" font-weight="600" fill="#0E7C6B" text-anchor="middle">Final == passed</text>
-<text x="1192" y="300" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">CAS Committing</text>
+<path d="M1128 310 H1242" fill="none" stroke="#0E7C6B" stroke-width="2.4" marker-end="url(#arrow-teal)"/>
+<rect x="1134" y="274" width="104" height="30" rx="6" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.1"/>
+<text x="1186" y="288" font-family="Inter, sans-serif" font-size="10.8" font-weight="600" fill="#0E7C6B" text-anchor="middle">Final == passed</text>
+<text x="1186" y="300" font-family="Inter, sans-serif" font-size="10.5" fill="#55637A" text-anchor="middle">CAS Committing</text>
 
 <!-- Node: Committing -->
-<rect x="1260" y="232" width="318" height="222" rx="14" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.2" filter="url(#card-shadow)"/>
-<rect x="1276" y="246" width="102" height="24" rx="12" fill="#0E7C6B"/>
-<text x="1327" y="262" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">DECIDED (NEW)</text>
-<text x="1390" y="263" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Committing</text>
-<text x="1276" y="290" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B">OpCommit (planned) / OpFailover (emerg.)</text>
-<text x="1276" y="312" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Cancel no longer possible once persisted</text>
-<text x="1276" y="332" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Pods persist generation-floor = G + 1</text>
-<text x="1276" y="352" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Normal exit: 100% active Pods ack</text>
-<text x="1276" y="372" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Escape hatch: past maxPrepare (30s) +</text>
-<text x="1276" y="390" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  &gt;=2 turns unreachable (Commit: &gt;=1;</text>
-<text x="1276" y="408" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  Failover: &gt;=N/2+1) -&gt; unacknowledgedPods</text>
-<text x="1276" y="434" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B">After finalize: startup-intent + postCommitCheck</text>
+<rect x="1248" y="232" width="336" height="222" rx="14" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="2.2" filter="url(#card-shadow)"/>
+<rect x="1264" y="246" width="102" height="24" rx="12" fill="#0E7C6B"/>
+<text x="1315" y="262" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">DECIDED (NEW)</text>
+<text x="1378" y="263" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Committing</text>
+<text x="1264" y="290" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#0E7C6B">OpCommit (planned) / OpFailover (emerg.)</text>
+<text x="1264" y="312" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Cancel no longer possible once persisted</text>
+<text x="1264" y="332" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Pods persist generation-floor = G + 1</text>
+<text x="1264" y="352" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Normal exit: 100% active Pods ack</text>
+<text x="1264" y="372" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Escape hatch: past maxPrepare (30s) +</text>
+<text x="1264" y="390" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  &gt;=2 turns unreachable (Commit: &gt;=1;</text>
+<text x="1264" y="408" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  Failover: &gt;=N/2+1) -&gt; unacknowledgedPods</text>
+<text x="1264" y="434" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B">After finalize: startup-intent + postCommitCheck</text>
 
 <!-- Return arrow Committing -> Serving (top loop cleanly above track badges) -->
-<path d="M1578 310 H1764 V196 H300 V250" fill="none" stroke="#0E7C6B" stroke-width="2.2" stroke-dasharray="7 4" marker-end="url(#arrow-teal)"/>
+<path d="M1584 310 H1764 V196 H300 V250" fill="none" stroke="#0E7C6B" stroke-width="2.2" stroke-dasharray="7 4" marker-end="url(#arrow-teal)"/>
 <rect x="1288" y="183" width="386" height="26" rx="6" fill="#F3FBF9" stroke="#0E7C6B" stroke-width="1.1"/>
 <text x="1481" y="200" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">Finalize -&gt; Serving (new owner, gen G+1, open episode if Failover)</text>
 
@@ -136,23 +136,30 @@
 <rect x="1056" y="480" width="272" height="28" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
 <text x="1192" y="498" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#DC2626" text-anchor="middle">Manual/Auto Failover (non-draining)</text>
 
-<!-- Auto Rule 2 escalation arrow from Gated to emergency bus -->
-<path d="M1044 410 V494" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3"/>
-<rect x="1054" y="424" width="188" height="32" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
-<text x="1148" y="438" font-family="Inter, sans-serif" font-size="10.5" font-weight="600" fill="#DC2626" text-anchor="middle">Auto Rule 2 escalation</text>
-<text x="1148" y="451" font-family="Inter, sans-serif" font-size="10" fill="#55637A" text-anchor="middle">only if target passes 5/5 gates</text>
+<!-- Auto Rule 2 escalation arrows from BOTH Preparing and Gated to emergency bus -->
+<path d="M494 410 V494" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3"/>
+<circle cx="494" cy="494" r="3.5" fill="#DC2626"/>
+<rect x="404" y="424" width="166" height="32" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="487" y="438" font-family="Inter, sans-serif" font-size="10.5" font-weight="600" fill="#DC2626" text-anchor="middle">Auto Rule 2 escalation</text>
+<text x="487" y="451" font-family="Inter, sans-serif" font-size="10" fill="#55637A" text-anchor="middle">from Preparing (5/5 gates)</text>
 
-<!-- Node: Unconfirmed (bottom right / left-bottom) -->
-<rect x="1208" y="528" width="568" height="184" rx="14" fill="#FFFFFF" stroke="#DC2626" stroke-width="2" stroke-dasharray="6 3" filter="url(#card-shadow)"/>
-<rect x="1224" y="542" width="104" height="24" rx="12" fill="#DC2626"/>
-<text x="1276" y="558" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">FENCE HALT</text>
-<text x="1340" y="559" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Unconfirmed</text>
-<text x="1224" y="586" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626">Triggered on etcd rollback, status wipe, or Pod/startup-intent contradiction</text>
-<text x="1224" y="608" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Operator halts ALL commands and config renders; automatic failback latched (status_lost)</text>
-<text x="1224" y="628" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Auto-rebuilds ONLY if all Pods answer, none held, all open agree, startup-intent agrees</text>
-<text x="1224" y="648" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Otherwise requires AcceptOwner -&gt; confirming failover (gen = max(G+1, now.Unix()) if any Pod dead)</text>
-<text x="1224" y="668" font-family="Inter, sans-serif" font-size="11.2" font-weight="600" fill="#DC2626">• Escape hatch DISABLED during confirmingOwner / lossUnaccepted (requires 100% convergence)</text>
-<text x="1224" y="692" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">Conditions: SwitchStuck=True (OwnerUnconfirmed), ZixySwitchOwnerUnconfirmed (critical)</text>
+<path d="M1044 410 V494" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3"/>
+<circle cx="1044" cy="494" r="3.5" fill="#DC2626"/>
+<rect x="1054" y="424" width="182" height="32" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="1145" y="438" font-family="Inter, sans-serif" font-size="10.5" font-weight="600" fill="#DC2626" text-anchor="middle">Auto Rule 2 escalation</text>
+<text x="1145" y="451" font-family="Inter, sans-serif" font-size="10" fill="#55637A" text-anchor="middle">from Gated (5/5 gates)</text>
+
+<!-- Node: Unconfirmed (bottom right) -->
+<rect x="1148" y="528" width="628" height="184" rx="14" fill="#FFFFFF" stroke="#DC2626" stroke-width="2" stroke-dasharray="6 3" filter="url(#card-shadow)"/>
+<rect x="1164" y="542" width="104" height="24" rx="12" fill="#DC2626"/>
+<text x="1216" y="558" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">FENCE HALT</text>
+<text x="1280" y="559" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Unconfirmed</text>
+<text x="1164" y="586" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626">Triggered on etcd rollback, status wipe, or Pod/startup-intent contradiction</text>
+<text x="1164" y="608" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Operator halts ALL commands and config renders; automatic failback latched (status_lost)</text>
+<text x="1164" y="628" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Auto-rebuilds ONLY if all Pods answer, none held, all open agree, startup-intent agrees</text>
+<text x="1164" y="648" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Else run AcceptOwner -&gt; confirming failover (gen = max(G+1, now.Unix()) if Pod dead)</text>
+<text x="1164" y="668" font-family="Inter, sans-serif" font-size="11.2" font-weight="600" fill="#DC2626">• Escape hatch DISABLED in confirmingOwner / lossUnaccepted (waits for 100% ack)</text>
+<text x="1164" y="692" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">Condition: SwitchStuck=True (OwnerUnconfirmed) · Alert: ZixySwitchOwnerUnconfirmed (critical)</text>
 
 <!-- Arrow Unconfirmed -> Committing -->
 <path d="M1492 528 V460" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow-red)"/>
@@ -203,7 +210,7 @@
 <text x="972" y="1032" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#D97706">3. Persisted unacknowledgedPods &amp; Atomic Late-Ack Capture</text>
 <text x="972" y="1053" font-family="Inter, sans-serif" font-size="12" fill="#16243C">• Persists lastSwitch.unacknowledgedPods -&gt; SwitchUnacknowledged=True + ZixySwitchUnacknowledgedPods (critical)</text>
 <text x="972" y="1071" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Late-returning Pod: collects last_failover_ack &amp; clears unacknowledgedPods in the same CRD status write</text>
-<text x="972" y="1089" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Restarted failover Pod without ack stays in unacknowledgedPods until explicit AcceptOwner</text>
+<text x="972" y="1089" font-family="Inter, sans-serif" font-size="12" fill="#55637A">• Restarted or deleted failover Pod without ack stays in unacknowledgedPods until AcceptOwner</text>
 
 <!-- Footer -->
 <line x1="36" y1="1144" x2="1804" y2="1144" stroke="#E2E8F0" stroke-width="1"/>

@@ -65,7 +65,8 @@ for exact builds.
   security defaults (`runAsNonRoot: true`, UID/GID `65532`), and a separate
   `ClusterIP` admin Service (`<name>-admin`) serving RBAC-protected HTTPS
   `/metrics` (`8443`, default) and probes/control (`9736`), paired with
-  operator-managed `ServiceMonitor`, 20-alert `PrometheusRule` (including TLS
+  operator-managed `ServiceMonitor`, 25-alert `PrometheusRule` (covering
+  orchestrator switchover, data-plane replication and health, and TLS
   certificate expiry, handshake error, and reload alerts), and
   `MonitorDashboard` resources.
 
@@ -78,8 +79,21 @@ for exact builds.
   enabled, `plaintextEnabled` defaults to `true`, `port` defaults to `6380`,
   `clientAuth` defaults to `None`, and `minVersion` defaults to `"1.2"`.
 - `spec.observability.secureMetrics` defaults to `true` (`metricsPort: 8443`).
-- `spec.replicas` defaults to `2`, and the operator maintains a
-  PodDisruptionBudget (PDB) whenever `spec.replicas > 1`.
+- `spec.replicas` defaults to `2` for single-backend and `orchestration: None`
+  gateways (with soft `PreferredDuringSchedulingIgnoredDuringExecution`
+  hostname anti-affinity and `maxUnavailable: 0`, `maxSurge: 1` rolling
+  updates). Orchestrated multi-site gateways (`spec.sites` with
+  `orchestration: Operator`) enforce `spec.replicas >= 3` via CRD Common
+  Expression Language (CEL) validation, default to hard
+  `RequiredDuringSchedulingIgnoredDuringExecution` hostname anti-affinity, and
+  automatically use surge-free rolling updates (`maxUnavailable: 1`,
+  `maxSurge: 0`) whenever hard pod anti-affinity is active. The operator
+  maintains a PodDisruptionBudget (PDB) whenever `spec.replicas > 1`.
+- Requests waiting in the shared backend connection send queue past
+  `queue_timeout` (default `5s`, for example behind a slow backend command or
+  transaction) fail cleanly with
+  `ERR zixy backend send queue timed out (not executed; safe to retry)` so
+  queued clients are not blocked indefinitely.
 - `spec.resources.limits.memory` requires at least `480Mi` (default `1Gi`), and
   worker threads derive automatically from `spec.resources.limits.cpu`.
 - `spec.securityContext` enforces non-root execution (`runAsNonRoot: false` and
@@ -108,5 +122,12 @@ for exact builds.
   authentication, Pub/Sub, `WATCH`, `WAIT`, `MONITOR`, Cluster `SCAN`, and
   multi-node `KEYS` are unsupported. See
   [Current Limitations](./limitations.mdx).
+- **Upgrading existing 2-replica orchestrated multi-site gateways**: after
+  applying the updated `ZixyGateway` CRD, any edit (including an emergency
+  `spec.switchover.suspend: true` patch) on an existing 2-replica orchestrated
+  multi-site gateway is rejected by the `spec.replicas >= 3` CEL rule until
+  `spec.replicas` is raised to `>= 3` in the same edit. Scale existing
+  orchestrated multi-site gateways to at least `3` replicas across 3+ worker
+  nodes before upgrading.
 - Breaking changes across pre-GA alpha builds have no CRD conversion webhook
   and no in-place downgrade path. See [Upgrade](./upgrade.mdx).

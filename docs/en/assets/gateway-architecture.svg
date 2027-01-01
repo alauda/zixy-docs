@@ -107,7 +107,7 @@
 <text x="382" y="673" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Never exposes admin port</text>
 <rect x="696" y="544" width="594" height="260" rx="16" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.6"/>
 <text x="718" y="576" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#16243C" text-anchor="start">zixy Gateway Pods</text>
-<text x="718" y="598" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">RollingUpdate (maxUnavailable=0, maxSurge=1) | preStop 5s | &gt;= 480Mi</text>
+<text x="718" y="598" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A" text-anchor="start">RollingUpdate (0/1 default; 1/0 multi-site HA) | preStop 5s | &gt;= 480Mi</text>
 <rect x="1079" y="558" width="193" height="26" rx="13.0" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
 <text x="1175.5" y="575.55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#2563EB" text-anchor="middle">PDB maxUnavailable: 1</text>
 <rect x="718" y="614" width="266" height="172" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
@@ -144,7 +144,7 @@
 <text x="1386" y="719" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Probes &amp; Monitoring Stack</text>
 <text x="1356" y="743" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Readiness: HTTP GET /readyz (5s)</text>
 <text x="1356" y="763" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Liveness: GET /livez :9736 (loopback to zixy)</text>
-<text x="1356" y="783" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Prometheus ServiceMonitor + 20 Alerts</text>
+<text x="1356" y="783" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Prometheus ServiceMonitor + 25 Alerts</text>
 <text x="1356" y="803" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">ACP MonitorDashboard (cpaas-system)</text>
 <path d="M316 621 H366" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
 <path d="M646 621 H696" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>

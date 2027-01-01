@@ -317,10 +317,17 @@ To move from `Operator` to `None`, set `orchestration: None` and
 `HotStandby`. Once `owner == staticOwner` in `Serving`, orchestration turns off
 (`effectiveModeReason: orchestration_none`).
 
-To move from `None` to `Operator`, remove `staticOwner` and set
-`orchestration: Operator`. Orchestration activates only after every site passes
-new-gateway checks (Redis server 7.2, active-redis, `serviceID`, architecture).
-Traffic stays on the former `staticOwner`, and `generation` increments before
+To move from `None` to `Operator`, remove `staticOwner`, set
+`orchestration: Operator`, and ensure `spec.replicas` is at least `3` in the
+same edit. The CRD Common Expression Language (CEL) validation rule rejects
+orchestrated multi-site gateways with fewer than `3` replicas so strict
+majority quorum survives a single-node outage; if `spec.affinity` is omitted,
+the Deployment also switches to hard hostname anti-affinity
+(`RequiredDuringSchedulingIgnoredDuringExecution`) and surge-free rolling
+updates (`maxUnavailable: 1`, `maxSurge: 0`), requiring at least 3 schedulable
+worker nodes. Orchestration activates only after every site passes new-gateway
+checks (Redis server 7.2, active-redis, `serviceID`, architecture). Traffic
+stays on the former `staticOwner`, and `generation` increments before
 orchestrated decisions start.
 
 ## Priority and list-order changes

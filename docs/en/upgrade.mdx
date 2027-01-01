@@ -32,10 +32,18 @@ Services Cache E2 versions, see the
 4. Check [Release Notes](./release_notes.mdx) for breaking `v1alpha1` schema or
    default changes, and back up all `ZixyGateway` manifests. Do not export
    Secret values into an unsecured file.
-5. Verify that gateways run at least 2 replicas on Kubernetes 1.30 or newer (or
-   Kubernetes 1.29 with `PodLifecycleSleepAction`). Because `zixy` does not
-   drain in-flight requests on `SIGTERM`, multi-replica rollouts reduce client
-   disruption.
+5. Verify replica counts on Kubernetes 1.30 or newer (or Kubernetes 1.29 with
+   `PodLifecycleSleepAction`): run at least `2` replicas for single-backend and
+   `orchestration: None` gateways, and at least **`3` replicas** across 3+
+   worker nodes for orchestrated multi-site gateways (`spec.sites` with
+   `orchestration: Operator`). Because `zixy` does not drain in-flight requests
+   on `SIGTERM`, multi-replica rollouts reduce client disruption. Note that the
+   updated `ZixyGateway` CRD enforces `spec.replicas >= 3` via Common
+   Expression Language (CEL) validation for orchestrated multi-site gateways;
+   if any existing orchestrated gateway runs `2` replicas, scale it to `>= 3`
+   before upgrading (otherwise subsequent edits—including emergency
+   `switchover.suspend: true`—will be rejected until `spec.replicas` is raised
+   to `>= 3` in the same edit).
 
 ## Record the current state
 
@@ -101,8 +109,11 @@ on the `alpha` channel.
 
 If the new operator release updates `DEFAULT_GATEWAY_IMAGE`, every
 `ZixyGateway` that omits `spec.image` performs a rolling update
-(`maxUnavailable: 0`, `maxSurge: 1`). Gateways with an explicit `spec.image`
-remain on their pinned image until you update that field.
+(`maxUnavailable: 0`, `maxSurge: 1` for single-backend / `orchestration: None`
+gateways with soft anti-affinity, or surge-free `maxUnavailable: 1`,
+`maxSurge: 0` whenever hard pod anti-affinity is active, such as default
+orchestrated multi-site gateways with `>= 3` replicas). Gateways with an
+explicit `spec.image` remain on their pinned image until you update that field.
 
 ## Upgrading across breaking alpha builds
 

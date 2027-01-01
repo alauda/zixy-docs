@@ -261,9 +261,11 @@ names every backend connection through `HELLO ... SETNAME` using
 Every `spec.switchover.connectionCheckInterval` (default `10s`), one `open` Pod
 inspects non-owner sites for connections carrying this gateway's UID that do not
 match any active Pod process. Examples include a force-deleted Pod or an earlier
-container process of a restarted Pod. An unreachable Pod that Kubernetes has not
-confirmed as terminated stays in the active list and triggers `SwitchStuck`
-(`Unacknowledged`) during a switch rather than `UnknownWriter`.
+container process of a restarted Pod. An unreachable Pod that Kubernetes has not confirmed as terminated stays in the
+active list and triggers `SwitchStuck` (`Unacknowledged`) during a switch
+rather than `UnknownWriter` until it acknowledges, terminates, or the bounded
+escape hatch finalizes the switch back to `Serving` and records the Pod in
+`unacknowledgedPods` (`SwitchUnacknowledged=True`).
 
 A connection seen in **two consecutive readable checks** sets
 `UnknownWriter=True`, populates `status.switchover.unknownWriters`, and emits

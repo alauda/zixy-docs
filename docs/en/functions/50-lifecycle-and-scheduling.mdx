@@ -20,14 +20,22 @@ resource.
 - Run Kubernetes 1.30 or newer (or Kubernetes 1.29 with
   `PodLifecycleSleepAction` enabled) so gateway Pods run their 5-second
   `preStop` `sleep` hook during updates and node drains.
-- Keep at least `2` replicas for workloads that cannot drop every client
-  connection at once during updates or node maintenance.
+- Keep at least `2` replicas for single-backend or `orchestration: None`
+  gateways that cannot drop every client connection at once during updates or
+  node maintenance. Orchestrated multi-site gateways (`spec.sites` with
+  `orchestration: Operator`) require at least **`3` replicas** across at least 3
+  worker nodes (enforced by custom resource definition (CRD) Common Expression
+  Language (CEL) validation) to preserve strict majority quorum during a
+  single-node outage.
 
 ## Scale replicas and PodDisruptionBudget
 
-`spec.replicas` defaults to `2` (minimum `1`, maximum `2147483647`). Updating
-`spec.replicas` scales the Deployment in place without changing
-`config-checksum`, `credential-checksum`, or restarting running Pods.
+`spec.replicas` defaults to `2` (minimum `1`, maximum `2147483647`) for
+single-backend and `orchestration: None` gateways. Orchestrated multi-site
+gateways (`spec.sites` with `orchestration: Operator`, the default) enforce
+`spec.replicas >= 3` via CRD CEL validation. Updating `spec.replicas` scales
+the Deployment in place without changing `config-checksum`,
+`credential-checksum`, or restarting running Pods.
 
 Always change `spec.replicas` on the `ZixyGateway` rather than running
 `kubectl scale` on the Deployment directly, because `zixy-operator` reconciles
@@ -52,17 +60,29 @@ voluntary disruptions evict at most one Pod at a time whether the gateway runs
 
 ## Configure Pod scheduling
 
-When `spec.affinity` is omitted, `zixy-operator` adds preferred pod
-anti-affinity (`weight: 100`) on `kubernetes.io/hostname` selecting the
-gateway's Pods. Because the rule is preferred rather than required, Pods still
-schedule on a single-node cluster.
+When `spec.affinity` is omitted, `zixy-operator` injects cross-node
+`podAntiAffinity` on `kubernetes.io/hostname` matching the gateway's mode:
+
+- **Single-backend (`spec.backend`) and non-orchestrated multi-site
+  (`orchestration: None`)**: defaults to soft
+  `PreferredDuringSchedulingIgnoredDuringExecution` (`weight: 100`) on
+  `kubernetes.io/hostname`, so Pods still schedule on a single-node cluster.
+- **Orchestrated multi-site (`spec.sites` with `orchestration: Operator`)**:
+  defaults to hard `RequiredDuringSchedulingIgnoredDuringExecution` on
+  `kubernetes.io/hostname` so losing any single worker node can lose at most
+  one gateway replica and preserves strict majority quorum (`>= 2/3`). The
+  cluster must provide at least 3 schedulable worker nodes unless you supply a
+  custom `spec.affinity`.
 
 Use `spec.affinity`, `spec.nodeSelector`, and `spec.tolerations` to place
 gateway Pods on dedicated nodes or spread them across zones:
 
 - Setting `spec.affinity` **replaces** the default anti-affinity rather than
   merging with it. Include a `podAntiAffinity` rule in `spec.affinity` if you
-  still want Pods spread across nodes or topology zones.
+  still want Pods spread across nodes or topology zones. Note that whether
+  hard `RequiredDuringSchedulingIgnoredDuringExecution` pod anti-affinity is
+  present also selects the Deployment rolling-update strategy (see
+  [Rolling updates and shutdown behavior](#rolling-updates-and-shutdown-behavior)).
 - Custom resource definition (CRD) Common Expression Language (CEL) rules
   require every preferred scheduling weight to be between `1` and `100`.
 - `spec.nodeSelector` and `spec.tolerations` apply directly to the Deployment
@@ -151,11 +171,20 @@ Use these Pod-template fields to control container images and custom metadata:
 Editing any of these fields modifies the Deployment Pod template and starts a
 rolling update.
 
-## Rolling updates and shutdown behavior
+## Rolling updates and shutdown behavior \{#rolling-updates-and-shutdown-behavior}
 
-Every gateway Deployment uses `RollingUpdate` with `maxUnavailable: 0` and
-`maxSurge: 1`. Kubernetes starts each replacement Pod and waits for
-`GET /readyz` to pass before terminating an old Pod.
+The Deployment `RollingUpdate` strategy adapts automatically to whether hard
+pod anti-affinity is active:
+
+- **Default (single-backend, `orchestration: None`, or soft affinity)**: uses
+  `maxUnavailable: 0` and `maxSurge: 1`. Kubernetes starts each replacement Pod
+  and waits for `GET /readyz` to pass before terminating an old Pod.
+- **Hard pod anti-affinity active (default for orchestrated multi-site
+  gateways)**: uses surge-free `maxUnavailable: 1` and `maxSurge: 0` (matching
+  the PDB `maxUnavailable: 1`). Replacing one Pod at a time prevents rollout
+  deadlock on a 3-node cluster where a 4th surge Pod could not schedule, while
+  keeping at least `replicas - 1` (`>= 2`, strict majority) Pods ready
+  throughout the rollout.
 
 Each terminating Pod runs a 5-second `preStop` `sleep` hook so Service endpoint
 removal propagates before `SIGTERM` arrives, with

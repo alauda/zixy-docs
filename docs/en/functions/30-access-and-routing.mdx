@@ -274,7 +274,7 @@ rolls Pods depends on which Kubernetes objects change:
 | --- | --- | --- | --- | --- |
 | `spec.access` (`serviceType`, `nodePort`, `tlsNodePort`, `annotations`) | No | No | **No** | Updates `<name>` in-place; `<name>-admin` stays `ClusterIP`. |
 | `spec.replicas` | No | No | **No** | Scales Deployment replicas in-place; creates PodDisruptionBudget (PDB) when `> 1` or deletes it at `1`. |
-| `spec.routing.*`, `spec.pool.*`, `spec.frontend.maxClients`, `spec.frontend.clientIdleTimeout`, `spec.frontend.tls.*`, `spec.backend.tls.*`, `spec.backend.topologyRefreshInterval`, `spec.observability.port` | **Yes** | No | **Yes** | Re-renders `<name>-config` and triggers a `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`). |
+| `spec.routing.*`, `spec.pool.*`, `spec.frontend.maxClients`, `spec.frontend.clientIdleTimeout`, `spec.frontend.tls.*`, `spec.backend.tls.*`, `spec.backend.topologyRefreshInterval`, `spec.observability.port` | **Yes** | No | **Yes** | Re-renders `<name>-config` and triggers a `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1` by default, or surge-free `maxUnavailable: 1`, `maxSurge: 0` whenever hard pod anti-affinity is active, such as default orchestrated multi-site gateways). |
 | `spec.frontend.auth.mode` and `spec.frontend.auth.credential.*` | When the rendered `auth` block changes | When the mounted Secret entries change | **Yes**, if either changes | See [Configure authentication](./20-authentication.mdx). |
 | Mounted password Secret data value rotation | No | **Yes** | **Yes** | ConfigMap stays byte-identical; `credential-checksum` triggers the rollout. |
 | In-place TLS Secret PEM rotation (same key set) | No | No | **No** | Kubelet updates the mounted volume symlink and `zixy` hot-reloads `SSL_CTX` within 5 seconds with zero connection drops; see [Configure TLS encryption and mTLS](./25-tls-encryption.mdx). |
@@ -283,10 +283,15 @@ rolls Pods depends on which Kubernetes objects change:
 
 <Directive type="warning" title="Connection behavior during rolling updates">
 `zixy` closes active client connections on terminating Pods after the 5-second
-`preStop` sleep without draining in-flight requests. Rolling updates start each
-replacement Pod before stopping an old one (`maxUnavailable: 0`, `maxSurge: 1`).
-Run at least `2` replicas (which also adds a PDB for node drains) and configure
-applications to reconnect automatically.
+`preStop` sleep without draining in-flight requests. Single-backend and
+`orchestration: None` gateways roll with `maxUnavailable: 0` and `maxSurge: 1`
+(starting each replacement Pod before stopping an old one), whereas gateways
+with hard pod anti-affinity (the default for orchestrated multi-site gateways,
+which require `>= 3` replicas) automatically use surge-free `maxUnavailable: 1`
+and `maxSurge: 0` to avoid deadlocking on a 3-node cluster while keeping at
+least `replicas - 1` Pods ready. Run at least `2` replicas for single-backend
+gateways (`>= 3` for orchestrated multi-site) and configure applications to
+reconnect automatically.
 </Directive>
 
 The Kubernetes API server rejects values that violate the CRD schema or Common

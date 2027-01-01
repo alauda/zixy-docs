@@ -58,17 +58,18 @@ kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover}{"\n"}'
 | `FailbackReady` | `False` (`NoEpisode`) or `True` (`Ready`) | `False` (`NotReady`) while `episode` is open | See [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). |
 | `RecommendationsDiverge` | `False` (`Aligned`) | `True` (`Diverged`) | See [`RecommendationsDiverge=True`](#recommendationsdivergetrue). |
 | `SwitchStuck` | `False` (`NotStuck`) | `True`: `OwnerUnconfirmed`, `Unacknowledged`, `Undecided` | See [`SwitchStuck=True`](#switchstucktrue). |
+| `SwitchUnacknowledged` | `False` (`AllAcknowledged`) | `True` (`UnacknowledgedPods`) | Switch finalized via the bounded escape hatch with unreachable Pods; see [`Reason: Unacknowledged`](#reason-unacknowledged). |
 | `UnknownWriter` | `False` (`None`) | `True` (`Detected`) | See [`UnknownWriter=True`](#unknownwritertrue). |
 
 ## Prometheus alert runbook index \{#prometheus-alert-runbook-index}
 
-All 20 alerts in `PrometheusRule/zixy-switchover` map to procedures below. See
+All 25 alerts in `PrometheusRule/zixy-switchover` map to procedures below. See
 [Monitor and alert on gateways](../functions/75-monitoring-and-alerts.mdx) for
 PromQL expressions and dashboards.
 
 | Alert | Group | Severity | First action |
 | --- | --- | :---: | --- |
-| `ZixyFailoverConditionMet` | `zixy-operator.switchover` | `warning` | Check `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). In `Manual`, see [Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx) to run `Failover`; in `Auto`, check [`Auto` mode degraded to `Manual`](#auto-mode-degraded-to-manual). |
+| `ZixyFailoverConditionMet` | `zixy-operator.switchover` | `warning` | Check `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). Fires independently of `suspend`, `minDwell`, and `budget_exhausted`. In `Manual` (or while guarded), see [Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx) to run `Failover`; in `Auto`, check [`Auto` mode degraded to `Manual`](#auto-mode-degraded-to-manual). |
 | `ZixyAutoFailoverPendingQuorum` | `zixy-operator.switchover` | `warning` | Check `status.switchover.pendingQuorum` and `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). Patch `spec.switchover.suspend: true` immediately if you want to stop the failover. |
 | `ZixyAutoFailoverTriggered` | `zixy-operator.switchover` | `warning` | Check `status.switchover.lastSwitch` and `lateAcknowledgements` in [Operation failures, integrity alarms, and post-commit warnings](#operation-failures-integrity-alarms-and-post-commit-warnings), audit the departed site, and follow [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). |
 | `ZixySwitchoverRecommendationsDiverge` | `zixy-operator.switchover` | `warning` | Follow [`RecommendationsDiverge=True`](#recommendationsdivergetrue). |
@@ -76,14 +77,19 @@ PromQL expressions and dashboards.
 | `ZixyFailbackReady` | `zixy-operator.switchover` | `info` | Check [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). In `Manual` failback mode, see [Run manual switchover operations](../functions/95-multi-site-dr/20-manual-operations.mdx) to submit `Failback` or `AcceptOwner`. |
 | `ZixyAutoFailbackDisabled` | `zixy-operator.switchover` | `warning` | Read `status.switchover.failback.autoDisabledReason` and `autoDisabledSites`, then see the `auto_failback_disabled:*` row in [`FailbackReady=False` or automatic failback blocked](#failbackreadyfalse-or-automatic-failback-blocked). A manual `Failback` leaves the latch set; run `AcceptOwner` afterward to clear it. |
 | `ZixySwitchStuck` | `zixy-operator.switchover` | `critical` | Follow [`SwitchStuck=True`](#switchstucktrue). |
+| `ZixySwitchUnacknowledgedPods` | `zixy-operator.switchover` | `critical` | Inspect `status.switchover.lastSwitch.unacknowledgedPods` and follow [`Reason: Unacknowledged`](#reason-unacknowledged) to verify node fencing, returning Pod convergence, or submit `AcceptOwner` after auditing restarted/deleted failover Pods. |
 | `ZixySwitchOwnerUnconfirmed` | `zixy-operator.switchover` | `critical` | Follow [`Reason: OwnerUnconfirmed`](#reason-ownerunconfirmed). |
 | `ZixySwitchUnknownWriterDetected` | `zixy-operator.switchover` | `critical` | Follow [`UnknownWriter=True`](#unknownwritertrue). |
+| `ZixySiteIntegrityAlarm` | `zixy-operator.switchover` | `critical` | Inspect `status.sites[].integrityAlarm`, compare and reconcile data on the affected site against peers, and submit `ClearIntegrityAlarm`; see [Operation failures, integrity alarms, and post-commit warnings](#operation-failures-integrity-alarms-and-post-commit-warnings). |
+| `ZixyLateFailoverAcknowledgement` | `zixy-operator.switchover` | `critical` | Inspect `lateAcknowledgements` across `status.switchover.lastSwitch` and `history`, audit cross-site data divergence from `oldOwnerRequests > 0`, and submit `AcceptOwner` once verified; see [Operation failures, integrity alarms, and post-commit warnings](#operation-failures-integrity-alarms-and-post-commit-warnings). |
 | `ZixyOwnerSiteDown` | `zixy-gateway.switchover` | `critical` | Check `/policy` and `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics), verify owner backend health, and check [`RecommendationsDiverge=True`](#recommendationsdivergetrue) or manual `Failover`. |
 | `ZixyOwnerSiteSuspect` | `zixy-gateway.switchover` | `warning` | Check `blocked_by` in `/recommendations` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics) and [Peer checks and `blocked_by` rules](../functions/95-multi-site-dr/30-automatic-switchover.mdx#peer-corroboration-and-fail-closed-blocked_by-semantics). For `peer_sees_replicating`, inspect the gateway-to-owner network path. For `no_peer_corroboration`, inspect peer reachability and replication readings. Automatic failover stays blocked in both cases. |
 | `ZixyGatewaySwitchStuck` | `zixy-gateway.switchover` | `critical` | Follow [`SwitchStuck=True`](#switchstucktrue) and check `/switch` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). |
 | `ZixyGatewayUnknownWriterConnections` | `zixy-gateway.switchover` | `critical` | Follow [`UnknownWriter=True`](#unknownwritertrue). |
 | `ZixyOrchestrationSyncStale` | `zixy-gateway.switchover` | `warning` | Check `status.switchover.phase` first: expected during `Unconfirmed` or `Unacknowledged`, where you should follow [`SwitchStuck=True`](#switchstucktrue). Otherwise check `zixy-operator` logs in [First-response triage commands](#first-response-triage-commands), NetworkPolicies on `spec.observability.port`, and `orchestrator_message_age_ms` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics). |
 | `ZixyPostCommitIdentityChanged` | `zixy-gateway.switchover` | `warning` | See `postCommitCheck: Mismatch` in [Operation failures, integrity alarms, and post-commit warnings](#operation-failures-integrity-alarms-and-post-commit-warnings). |
+| `ZixyReplicationLagHigh` | `zixy-gateway.switchover` | `warning` | Inspect `zixy_convergence_lag_bytes` and `/policy` via [Direct Pod admin and state diagnostics](#direct-pod-admin-and-state-diagnostics); check inter-site WAN bandwidth and target load to protect RPO and planned switchover/failback readiness. |
+| `ZixyReplicationStalled` | `zixy-gateway.switchover` | `critical` | Inspect `zixy_site_link_stalled_seconds` and `INFO activeredis` on target primaries immediately; restore stalled inter-site replication links to protect RPO. |
 | `ZixyTLSCertExpiringSoon` | `zixy-gateway.tls` | `warning` | Check `zixy_tls_cert_not_after_seconds` and verify `cert-manager` `Certificate` renewal status or plan a Secret rotation; see [Configure TLS encryption and mTLS](../functions/25-tls-encryption.mdx). |
 | `ZixyTLSCertExpiringCritical` | `zixy-gateway.tls` | `critical` | Rotate the expiring frontend, backend, or Sentinel TLS Secret immediately; `zixy` hot-reloads the updated PEM files within 5 seconds once kubelet syncs the volume. |
 | `ZixyTLSHandshakeErrorsHigh` | `zixy-gateway.tls` | `warning` | Check `$labels.side` (`frontend` or `backend`), verify CA bundles, certificate expiry, `serverName` SAN match, `minVersion`, and client certificates when `clientAuth: Required`. |
@@ -323,7 +329,7 @@ Pod returns to the old owner at its prepare deadline, while `drained`,
    (`OwnerConfirmed` event), `status_lost` stays latched until you submit
    `AcceptOwner`.
 
-### `Reason: Unacknowledged`
+### `Reason: Unacknowledged` \{#reason-unacknowledged}
 
 **Symptom and cause**: A decision (`Committing` or `Aborted`) was persisted, but
 one or more non-terminated Pods named in the `SwitchStuck` message failed to
@@ -331,8 +337,27 @@ acknowledge it within `spec.switchover.timeouts.maxPrepare` (default `30s`).
 
 **Check and fix**:
 
-- `zixy-operator` keeps resending only the decided command until every listed
-  Pod acknowledges or terminates.
+- While in `Committing` or `Aborted`, `zixy-operator` resends only the decided
+  command to unacknowledged Pods.
+- **Bounded escape hatch**: Unless `confirmingOwner` (`AcceptOwner` from
+  `Unconfirmed`) or `lossUnaccepted` is active, once every remaining
+  unacknowledged Pod is persistently unreachable for **`>= 2` consecutive
+  reconcile turns** past `maxPrepare`—and enough Pods have confirmed (**strict
+  majority `>= floor(N/2) + 1`** for `OpFailover`, or **`>= 1`** for `OpCommit`
+  / `OpAbort`)—the operator finalizes the switch back to `Serving`, emits
+  `CommitFinalizedWithUnreachablePods` or `AbortFinalizedWithUnreachablePods`,
+  records the missing Pods in `status.switchover.lastSwitch.unacknowledgedPods`
+  (and `history[].unacknowledgedPods`), sets `SwitchUnacknowledged=True`
+  (`UnacknowledgedPods`), and fires `ZixySwitchUnacknowledgedPods`.
+- When a listed Pod returns, `zixy-operator` delivers the decided command,
+  collects any late failover acknowledgement (`last_failover_ack`), and clears
+  the Pod from `unacknowledgedPods` atomically. If a Pod that missed a
+  `Failover` restarted or was deleted (losing its `oldOwnerRequests` counter),
+  it remains in `unacknowledgedPods` until you audit cross-site data and submit
+  `AcceptOwner` (which also closes any open failover episode).
+- During `confirmingOwner` or `lossUnaccepted` (or while any unacknowledged Pod
+  remains reachable), the escape hatch is disabled and the operator waits until
+  every listed Pod acknowledges or terminates.
 - Check why `zixy-operator` cannot reach the listed Pods on
   `spec.observability.port` (default `9736`): look for NetworkPolicies, node
   failures, hung containers, or Pods stuck `Terminating` with running
@@ -389,9 +414,9 @@ still running on a lost node.
 | Symptom | Check | Cause and fix |
 | --- | --- | --- |
 | Operation `Refused`, `Aborted`, `Superseded`, or `Expired` | `kubectl -n <namespace> describe zixygatewayoperation <op-name>` | Match `status.reason` and `status.message` against [Operation status reason reference](../functions/95-multi-site-dr/20-manual-operations.mdx#operation-status-reason-reference). Create a **new** `ZixyGatewayOperation` to retry; never reuse an existing object. |
-| `status.sites[].integrityAlarm: true` (`IntegrityAlarm` event) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.sites}{"\n"}'` | `zixy` observed increased replication apply errors on that site. Compare site data, fix discrepancies, and submit `ClearIntegrityAlarm`. |
+| `status.sites[].integrityAlarm: true` (`IntegrityAlarm` event / `ZixySiteIntegrityAlarm` alert) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.sites}{"\n"}'` | `zixy` observed increased replication apply errors on that site. Under `orchestration: Operator`, the alarm latches persistently across Pod restarts and rollouts. Compare site data, fix discrepancies, and submit `ClearIntegrityAlarm`. |
 | `postCommitCheck: Mismatch` (`PostCommitCheckMismatch` event) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.lastSwitch}{"\n"}'` | Target shard identity (`runID`, `masterReplID`, role, or slot layout) changed between final gate and post-commit check. Inspect target Cache E1 failover and topology events immediately. |
-| `lateAcknowledgements` with `oldOwnerRequests > 0` (`LateFailoverAcknowledgement` event) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.lastSwitch.lateAcknowledgements}{"\n"}'` | A Pod missed the initial failover wave and kept sending requests to the old owner before switching. Audit data consistency on both sites. |
+| `lateAcknowledgements` with `oldOwnerRequests > 0` (`LateFailoverAcknowledgement` event / `ZixyLateFailoverAcknowledgement` alert) | `kubectl -n <namespace> get zgw <name> -o jsonpath='{.status.switchover.lastSwitch.lateAcknowledgements}{"\n"}'` | A Pod missed the initial failover wave and kept sending requests to the old owner before switching. Inspect `lastSwitch` and `history`, audit data consistency on both sites, and submit `AcceptOwner` to mark the acknowledgement accepted. |
 
 ## Admission webhook rejections and connectivity errors
 
