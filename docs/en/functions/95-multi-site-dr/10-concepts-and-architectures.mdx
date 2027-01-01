@@ -178,7 +178,7 @@ sites.
 
 ## Single-writer anti-split-brain architecture
 
-![Single-writer anti-split-brain invariants showing the authoritative CAS decision record, startup-intent ConfigMap, per-Pod generation-floor file, non-owner UnknownWriter audit loop, Unconfirmed recovery guard, and ECO-2547 failover delivery window](../../assets/anti-split-brain-invariants.svg)
+![Single-writer anti-split-brain invariants showing the authoritative CAS decision record, startup-intent ConfigMap, per-Pod generation-floor file, non-owner UnknownWriter audit loop, Unconfirmed recovery guard, and non-draining failover delivery window](../../assets/anti-split-brain-invariants.svg)
 
 Under `orchestration: Operator`, five mechanisms limit and detect divergence
 between gateway replicas; see

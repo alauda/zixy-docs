@@ -40,7 +40,7 @@ record. Finished operations are deleted automatically after `--operation-ttl`
   `Failover` switches routing immediately without holding or draining client
   writes. Unreplicated writes on the old owner are absent on the new owner.
   While `zixy` applies `SO_LINGER{1, 0}` and Linux `TCP_USER_TIMEOUT` (`15s`)
-  to discard local send-queue retransmits (`ECO-2547`), a write already
+  to discard local send-queue retransmits, a write already
   acknowledged into the old owner's kernel receive buffer before failover can
   still execute late and overwrite a confirmed write on the new owner once
   replication resumes. Use planned `Switchover` whenever the current owner is
@@ -260,7 +260,7 @@ kubectl -n default patch zixygatewayoperation switch-to-dc-b-01 \
 
 Use `Failover` when the current owner site has failed and cannot drain.
 
-![Emergency Failover sequence and Failover Episode lifecycle showing immediate single-phase failover delivery, late-acknowledgement tracking, ECO-2547 and ECO-2548 client impact, forward and reverse-sync checks, FailbackReady, and closure via Failback or AcceptOwner](../../assets/failover-and-episode-lifecycle.svg)
+![Emergency Failover sequence and Failover Episode lifecycle showing immediate single-phase failover delivery, late-acknowledgement tracking, non-draining client impact, forward and reverse-sync checks, FailbackReady, and closure via Failback or AcceptOwner](../../assets/failover-and-episode-lifecycle.svg)
 
 If `SitesAccepted` reports a contradiction (`ActiveRedisDisabled`,
 `MixedArchitecture`, `ServiceIDConflict`, or `ServiceIDMismatch`), only a

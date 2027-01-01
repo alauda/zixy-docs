@@ -116,7 +116,7 @@ block automatic switching and automatic site-removal traffic moves on
 
 ## Health probing, signal pipeline, and detection boundaries
 
-![Multi-site switchover end-to-end decision pipeline covering Stage 1 active probes and ReplicationReader, Stage 2 matched per-shard peer corroboration and 10 built-in policy rules, Stage 3 multi-Pod quorum and HA prerequisites, Stage 4 CAS authority and TCP fencing, and three ECO-2648 per-shard corroboration scenarios](../../assets/switchover-decision-pipeline.svg)
+![Multi-site switchover end-to-end decision pipeline covering Stage 1 active probes and ReplicationReader, Stage 2 matched per-shard peer corroboration and 10 built-in policy rules, Stage 3 multi-Pod quorum and HA prerequisites, Stage 4 CAS authority and TCP fencing, and three matched per-shard corroboration scenarios](../../assets/switchover-decision-pipeline.svg)
 
 Each gateway Pod runs an independent observation and policy pipeline per site.
 Kubelet `livenessProbe` checks `/livez` (loopback TCP to `zixy`) rather than
@@ -210,7 +210,7 @@ around these exact boundaries:
 | Replication apply drops (`apply_errors_dropped` rises) | `apply_errors_increased` fires and latches `integrityAlarm` persistently in `status.sites[]` | Blocks switches to affected site | No (blocks target) | Respond to `ZixySiteIntegrityAlarm`, reconcile data, run `ClearIntegrityAlarm`. |
 | Direct client writes bypassing `ZixyGateway` | Carry no `zixy:<gateway_uid>` client name; invisible to `UnknownWriter` | Unchanged | No | Restrict backend network access exclusively to gateway Pods and replication peers. |
 
-## Matched per-shard peer corroboration (`ECO-2648`)
+## Matched per-shard peer corroboration
 
 When `spec.switchover.policy.requirePeerCorroboration` is `true` (the default),
 a Pod refuses to classify an unreachable owner as `down` unless healthy peer
@@ -280,7 +280,7 @@ This yields three distinct outcomes:
   `{S0, S1}` down (with no other peer vetoing `.alive`) → intersection `{S0,
   S1}` = `2/3 > 0.5` → `down`, failover unblocked.
 
-## Multi-Pod quorum, HA scheduling prerequisites, and escape hatch (`ECO-2647`)
+## Multi-Pod quorum, HA scheduling prerequisites, and bounded escape hatch
 
 ### Active membership and strict vote qualification
 
@@ -360,7 +360,7 @@ decisions without introducing split-brain:
 | Finalization side effects | Transitions back to `Serving`, emits Warning event `CommitFinalizedWithUnreachablePods` or `AbortFinalizedWithUnreachablePods`, persists the missing Pod names in `status.switchover.lastSwitch.unacknowledgedPods` (and `history[].unacknowledgedPods`), sets Condition `SwitchUnacknowledged=True`, updates gauge `zixy_operator_switch_unacknowledged_pods`, and triggers critical alert `ZixySwitchUnacknowledgedPods` (`for: 0s`). |
 | Late-returning Pod handling | When a listed Pod becomes reachable again, `reconcileUnacknowledgedPods` and `sendSync` collect `last_failover_ack` (or `LastGateCheck` on late `OpCommit`) and clear the Pod from `unacknowledgedPods` **in the same CRD status write** that persists `lateAcknowledgements` (`recordedAt`, `accepted`)—safe across HTTP 409 conflicts and operator restarts. If a Pod that missed a `Failover` crashed or restarted and returns without `last_failover_ack`, its pre-failover `oldOwnerRequests` count was lost, so it **stays** in `unacknowledgedPods` until an operator explicitly runs `AcceptOwner`. |
 
-## Planned switchover vs emergency failover state machines and mid-switch rules (`ECO-2547`, `ECO-2649`)
+## Planned switchover vs emergency failover state machines and mid-switch rules
 
 ![Switchover state machine, Rule 2 mid-switch owner-down handling, and bounded Committing/Aborted escape hatch showing planned Preparing/Gated/Committing transitions, Aborted rollback, emergency Failover preemption, Unconfirmed recovery, and unacknowledgedPods tracking](../../assets/switchover-state-machine-and-escape-hatch.svg)
 
@@ -393,7 +393,7 @@ decisions without introducing split-brain:
    asynchronous `postCommitCheck` re-reads target shard identities (`Match`,
    `Mismatch`, or `Unreadable`) without rolling back routing.
 
-### Emergency `Failover` path and TCP orphan-retransmit fencing (`ECO-2547`)
+### Emergency `Failover` path and TCP orphan-retransmit fencing
 
 `Failover` switches immediately without write hold, drain, or convergence gate,
 preempting any uncommitted planned attempt and opening `status.switchover.episode`.
@@ -423,7 +423,7 @@ the old owner after a network partition heals:
   `driveConfirm` immediately sweeps residual gateway connections on the old
   owner.
 
-<Directive type="warning" title="Residual non-draining failover boundaries (ECO-2547 and ECO-2548)">
+<Directive type="warning" title="Residual non-draining failover boundaries">
   Proxy-side TCP fencing (`SO_LINGER{1, 0}` and `TCP_USER_TIMEOUT`) eliminates
   local send-queue orphan retransmits during symmetric partitions, but it cannot
   retract write bytes that were already TCP-acknowledged into the old owner's
@@ -432,12 +432,11 @@ the old owner after a network partition heals:
   active-redis execution-time last-write-wins (LWW) without server-side epoch
   fencing, that residual window remains inherent to non-draining `Failover`.
   Separately, during failover under high latency and load, occasional client
-  requests can receive no reply (known defect `ECO-2548`). Configure client
-  timeouts, automatic reconnect, and idempotent retries after `outcome unknown`
-  or timeout.
+  requests can receive no reply. Configure client timeouts, automatic
+  reconnect, and idempotent retries after `outcome unknown` or timeout.
 </Directive>
 
-### Mid-switch owner-down rules (Rule 2, `ECO-2649`)
+### Mid-switch owner-down rules (Rule 2 manual protection)
 
 When a majority of active Pods report the current owner `down` while a planned
 switch is in `Preparing` or `Gated`, `zixy-operator` applies three strict
@@ -486,7 +485,7 @@ Auto` requires every precondition and circuit breaker below to pass:
 | --- | --- | --- |
 | Architecture & mode | `ActiveActive`, `--enable-auto-failover=true`, `effectiveMode: Auto`, `suspend: false` | Blocked (`effective_mode_manual`, `suspended`). |
 | Operator HA | `zixy-operator` Deployment running **`>= 2` replicas** | Blocked (`operator_replicas_lt_2`); manual `Failback` still works. |
-| Backend capability | Strict majority of active Pods report `auto_failback_supported: true` (ECO-1119 active-redis fields) | Blocked (`auto_failback_unsupported`); reverse-sync skipped for manual `FailbackReady`. |
+| Backend capability | Strict majority of active Pods report `auto_failback_supported: true` (active-redis reverse-sync capability fields) | Blocked (`auto_failback_unsupported`); reverse-sync skipped for manual `FailbackReady`. |
 | Forward replication & lag | Fresh `PolicyVersion` + `PolicyHash` + `Observer.Fresh` majority sees candidate `up`, `routingReady: true`, 5/5 admission `met`, `partial_sync` streaming (rejects `full_sync`), within `failback.maxLagBytes` (when set), and zero ANY-pod or persisted `integrityAlarm` on **both** candidate and owner | Blocked (`replication_full_sync`, `replication_lag_high`, `integrity_alarm`, `owner_integrity_alarm`, etc.). |
 | One-shot reverse-sync check (§4.8.3) | After candidate reports `recovery_ready=true`, operator baselines per-shard offsets and verifies current owner completes reverse re-handshake (`session_id`/`upstream_run_id`), consumes `offset >= target_head` under unchanged `(run_id, master_replid)` on both sides, with zero increase in per-link `apply_errors_dropped` | Identity change resamples baseline and resets `stableSince` (`reverse_sync_resampled`). Any drop increase latches `reverse_sync_apply_dropped` (requires manual reconciliation). |
 | Stability, dwell, window, quorum | Continuous `stablePeriod` (`10m`), past `auto.minDwell` (`5m`), inside `failback.window` (optional daily `[start, end)` IANA timezone), within `auto.maxSwitchesPerHour` (`3`), held across `auto.quorumHold` (`2s`) | Blocked (`stable_period`, `min_dwell`, `outside_window`, `budget_exhausted`). |
@@ -494,7 +493,7 @@ Auto` requires every precondition and circuit breaker below to pass:
 | Daily cap (`2`) | `failback.maxPerSitePerDay` (default `2` in rolling 24 hours) | Blocked (`failback_daily_cap`). |
 | Abort backoff & 3-abort circuit breaker | Precheck failures or attempt aborts back off `1m` (1st), `2m` (2nd); yielding to `suspend`, manual preemption, or target removal does not count | **3rd consecutive abort** permanently latches `autoDisabledReason: max_consecutive_aborts` (`AutoFailbackDisabled`). All latches (`autoDisabledSites`, `max_consecutive_aborts`, `status_lost`) clear only via `AcceptOwner`. |
 
-## Alerts, persistent `IntegrityAlarm` latch, and human-in-the-loop runbook (`ECO-2650`)
+## Alerts, persistent `IntegrityAlarm` latch, and human-in-the-loop runbook
 
 ### Persistent monotonic `IntegrityAlarm` latch
 

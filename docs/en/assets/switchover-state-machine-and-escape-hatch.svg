@@ -115,7 +115,7 @@
 <text x="662" y="594" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Entered on timeout, spec.cancel, Pod join/crash,</text>
 <text x="662" y="612" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  suspend, manual Rule 2, or blocked auto Rule 2</text>
 <text x="662" y="632" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Consumes generation G + 1 (prevents replay)</text>
-<text x="662" y="652" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Escape hatch (ECO-2647): acked &gt;= 1 + &gt;=2 turns</text>
+<text x="662" y="652" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Bounded escape hatch: acked &gt;= 1 + &gt;=2 turns</text>
 <text x="662" y="670" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">  unreachable past maxPrepare -&gt; finalize Serving</text>
 <text x="662" y="692" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#D97706">Unblocks stepServing auto-failover if owner dies</text>
 
@@ -143,16 +143,16 @@
 <text x="1148" y="451" font-family="Inter, sans-serif" font-size="10" fill="#55637A" text-anchor="middle">only if target passes 5/5 gates</text>
 
 <!-- Node: Unconfirmed (bottom right / left-bottom) -->
-<rect x="1220" y="528" width="544" height="184" rx="14" fill="#FFFFFF" stroke="#DC2626" stroke-width="2" stroke-dasharray="6 3" filter="url(#card-shadow)"/>
-<rect x="1236" y="542" width="104" height="24" rx="12" fill="#DC2626"/>
-<text x="1288" y="558" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">FENCE HALT</text>
-<text x="1352" y="559" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Unconfirmed</text>
-<text x="1236" y="586" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#DC2626">Triggered on etcd rollback, status wipe, or Pod/startup-intent contradiction</text>
-<text x="1236" y="608" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Operator halts ALL commands and config renders; automatic failback latched (status_lost)</text>
-<text x="1236" y="628" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Auto-rebuilds ONLY if all Pods answer, none held, all open agree, startup-intent agrees</text>
-<text x="1236" y="648" font-family="Inter, sans-serif" font-size="11.8" fill="#55637A">• Otherwise requires AcceptOwner -&gt; confirming failover (gen = max(G+1, now.Unix()) if any Pod dead)</text>
-<text x="1236" y="668" font-family="Inter, sans-serif" font-size="11.8" font-weight="600" fill="#DC2626">• Escape hatch DISABLED during confirmingOwner / lossUnaccepted (requires 100% convergence)</text>
-<text x="1236" y="692" font-family="Inter, sans-serif" font-size="11.5" fill="#55637A">Conditions: SwitchStuck=True (OwnerUnconfirmed), ZixySwitchOwnerUnconfirmed (critical)</text>
+<rect x="1208" y="528" width="568" height="184" rx="14" fill="#FFFFFF" stroke="#DC2626" stroke-width="2" stroke-dasharray="6 3" filter="url(#card-shadow)"/>
+<rect x="1224" y="542" width="104" height="24" rx="12" fill="#DC2626"/>
+<text x="1276" y="558" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">FENCE HALT</text>
+<text x="1340" y="559" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#16243C">Unconfirmed</text>
+<text x="1224" y="586" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626">Triggered on etcd rollback, status wipe, or Pod/startup-intent contradiction</text>
+<text x="1224" y="608" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Operator halts ALL commands and config renders; automatic failback latched (status_lost)</text>
+<text x="1224" y="628" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Auto-rebuilds ONLY if all Pods answer, none held, all open agree, startup-intent agrees</text>
+<text x="1224" y="648" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">• Otherwise requires AcceptOwner -&gt; confirming failover (gen = max(G+1, now.Unix()) if any Pod dead)</text>
+<text x="1224" y="668" font-family="Inter, sans-serif" font-size="11.2" font-weight="600" fill="#DC2626">• Escape hatch DISABLED during confirmingOwner / lossUnaccepted (requires 100% convergence)</text>
+<text x="1224" y="692" font-family="Inter, sans-serif" font-size="11.2" fill="#55637A">Conditions: SwitchStuck=True (OwnerUnconfirmed), ZixySwitchOwnerUnconfirmed (critical)</text>
 
 <!-- Arrow Unconfirmed -> Committing -->
 <path d="M1492 528 V460" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow-red)"/>
@@ -161,9 +161,9 @@
 
 <!-- Bottom Detail Cards: Rule 2 & Escape Hatch -->
 <rect x="36" y="776" width="868" height="342" rx="16" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" filter="url(#card-shadow)"/>
-<rect x="56" y="794" width="150" height="24" rx="12" fill="#7C3AED"/>
-<text x="131" y="810" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">RULE 2 · ECO-2649</text>
-<text x="218" y="811" font-family="Inter, sans-serif" font-size="17.5" font-weight="700" fill="#16243C">Mid-Switch Owner-Down Behavior (Preparing / Gated)</text>
+<rect x="56" y="794" width="166" height="24" rx="12" fill="#7C3AED"/>
+<text x="139" y="810" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">RULE 2 PROTECTION</text>
+<text x="234" y="811" font-family="Inter, sans-serif" font-size="17.5" font-weight="700" fill="#16243C">Mid-Switch Owner-Down Behavior (Preparing / Gated)</text>
 
 <rect x="56" y="832" width="828" height="72" rx="10" fill="#F3FBF9" stroke="#A7F3D0" stroke-width="1.2"/>
 <text x="72" y="854" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#0E7C6B">1. Gated Completion Priority (Lossless Wins First)</text>
@@ -184,9 +184,9 @@
 
 <!-- Right Card: Bounded Escape Hatch -->
 <rect x="936" y="776" width="868" height="342" rx="16" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8" filter="url(#card-shadow)"/>
-<rect x="956" y="794" width="176" height="24" rx="12" fill="#DC2626"/>
-<text x="1044" y="810" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">ESCAPE HATCH · ECO-2647</text>
-<text x="1144" y="811" font-family="Inter, sans-serif" font-size="17.5" font-weight="700" fill="#16243C">Bounded Committing / Aborted Finalization</text>
+<rect x="956" y="794" width="180" height="24" rx="12" fill="#DC2626"/>
+<text x="1046" y="810" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">BOUNDED ESCAPE HATCH</text>
+<text x="1148" y="811" font-family="Inter, sans-serif" font-size="17.5" font-weight="700" fill="#16243C">Committing / Aborted Finalization</text>
 
 <rect x="956" y="832" width="828" height="82" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
 <text x="972" y="854" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#DC2626">1. Preconditions (Prevents Deadlock on Lost Node Without Split-Brain)</text>

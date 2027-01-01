@@ -96,7 +96,7 @@ deduplicated by Pod UID, excluding `Pending` Pods that have never started a
 container (`podNeverStarted`). Automatic failover requires a strict majority
 (`floor(N / 2) + 1`) to recommend the same target.
 
-![Automatic failover peer checks and majority quorum sequence showing health probing, INFO activeredis peer checks, 2-second Serving tick polling, strict blocked_by filtering, quorumHold dwell, anti-flap guards, and ECO-2547 safety defaults](../../assets/auto-failover-quorum-sequence.svg)
+![Automatic failover peer checks and majority quorum sequence showing health probing, INFO activeredis peer checks, 2-second Serving tick polling, strict blocked_by filtering, quorumHold dwell, anti-flap guards, and fail-closed safety defaults](../../assets/auto-failover-quorum-sequence.svg)
 
 ### Vote eligibility rules
 
@@ -152,7 +152,7 @@ By default, `spec.switchover.policy.requirePeerCorroboration` is `true`.
 A gateway Pod marks an unreachable owner as `down` for automatic failover only
 when healthy peer sites confirm the outage on the **exact same failed
 `shard_id` set** via `INFO activeredis` (`peer_sees_site_down`, matched
-per-shard corroboration under `ECO-2648`, with an `.alive` veto across 3+ site
+per-shard corroboration with an `.alive` veto across 3+ site
 meshes). If the gateway loses contact with the owner without matched peer
 confirmation, the Pod marks the owner `suspect` (shown in
 `status.sites[].health` as `Degraded`) and stamps `blocked_by` with one of two
@@ -216,7 +216,7 @@ by itself during an incident.
 - Manual preemption: submitting a manual `Switchover` or `Failback` during an
   undecided (`Preparing` or `Gated`) automatic attempt aborts the automatic
   attempt, then starts the manual operation once the abort completes.
-- Mid-switch owner outage (Rule 2, `ECO-2649`): suppose a strict majority of
+- Mid-switch owner outage (Rule 2 manual protection): suppose a strict majority of
   Pods report the current owner `down` while a planned switch is in `Preparing`
   or `Gated`:
   - In `Gated`, if every pinned participant is already `quiesced` with final
