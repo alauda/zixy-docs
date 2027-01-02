@@ -418,9 +418,13 @@ the old owner after a network partition heals:
   `backend_reply_timeout: 15000`). If `zixy` is terminated by `SIGKILL` or an
   out-of-memory kill before calling `closeFdAbort`, the Linux kernel aborts the
   connection and drops unacknowledged send bytes after ~`15s` instead of
-  retransmitting indefinitely. On Linux, `TCP_USER_TIMEOUT` also supersedes the
-  keepalive probe retry count once a keepalive probe goes unacknowledged after
-  `tcp_keepalive` (`300s`) idle time, and applies to zero-window stalls.
+  retransmitting indefinitely. Because Linux `TCP_USER_TIMEOUT` also supersedes
+  `TCP_KEEPCNT` once a keepalive probe goes unacknowledged after `tcp_keepalive`
+  (`300s`) idle time (and applies to zero-window stalls), `zixy` compresses
+  `TCP_KEEPINTVL` on Linux backend sockets to
+  `min(max(1s, idle/3), max(1s, tcp_user_timeout/3))` (`5s` at defaults) so all
+  3 keepalive probes still fire before `TCP_USER_TIMEOUT` expires instead of
+  dropping a healthy idle connection on a single lost packet.
 - **Immediate per-node `PendingLost` backoff reset**: When a previously
   unreachable site node becomes reachable again, `Coordinator` resets its
   `PendingLost` retry backoff (otherwise capped at `30s`) to `0` so
