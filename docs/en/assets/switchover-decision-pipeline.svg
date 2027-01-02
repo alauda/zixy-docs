@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1140" viewBox="0 0 2000 1140" role="img" aria-labelledby="title desc">
+<defs>
+<marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#2563EB"/></marker>
+<marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#0E7C6B"/></marker>
+<marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#7C3AED"/></marker>
+<marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#D97706"/></marker>
+<marker id="arrow-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#DC2626"/></marker>
+<marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0.8 L9.2 5 L0 9.2 z" fill="#64748B"/></marker>
+<filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter>
+</defs>
+
+<rect width="2000" height="1140" fill="#FFFFFF"/>
+<title id="title">Multi-Site Switchover · End-to-End Decision Pipeline</title>
+<desc id="desc">Four-stage decision pipeline from active probes and matched per-shard peer corroboration inside zixy Pods through zixy-operator majority quorum, HA scheduling prerequisites, and authoritative CAS fencing.</desc>
+
+<!-- Header -->
+<text x="1000" y="52" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="31" font-weight="700" fill="#16243C" text-anchor="middle">Multi-Site Switchover · End-to-End Decision Pipeline</text>
+<text x="1000" y="84" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="400" fill="#55637A" text-anchor="middle">Per-Pod active/passive telemetry and matched per-shard peer corroboration feed strict majority quorum and CAS-fenced execution</text>
+<rect x="1712" y="24" width="252" height="28" rx="14" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="1838" y="42.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#2563EB" text-anchor="middle">zixy Data Plane -&gt; zixy-operator</text>
+
+<!-- Outer Pipeline Container -->
+<rect x="36" y="114" width="1928" height="588" rx="16" fill="#F7FAFD" stroke="#D8E3F0" stroke-width="1.6"/>
+<text x="60" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#16243C">Four-Stage Fail-Closed Decision Flow</text>
+<text x="60" y="168" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A">Data-plane Pods observe independently and never switch on their own; zixy-operator aggregates Pod votes, verifies guards, and writes CAS status before sending /switch</text>
+
+<!-- Plane banners -->
+<rect x="60" y="186" width="924" height="28" rx="8" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="522" y="204.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#2563EB" text-anchor="middle">DATA PLANE · EACH GATEWAY POD (zixy, READ-ONLY POLICY EVALUATION)</text>
+<rect x="1016" y="186" width="924" height="28" rx="8" fill="#FAF5FF" stroke="#DDD6FE" stroke-width="1.2"/>
+<text x="1478" y="204.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7C3AED" text-anchor="middle">CONTROL PLANE · SINGLE-WRITER ORCHESTRATOR (zixy-operator, CAS AUTHORITY)</text>
+
+<!-- Stage 1 -->
+<rect x="60" y="228" width="442" height="450" rx="14" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
+<rect x="76" y="242" width="86" height="24" rx="12" fill="#2563EB"/>
+<text x="119" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">STAGE 1</text>
+<text x="174" y="259" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C">Probes &amp; Signal Intake</text>
+
+<rect x="76" y="280" width="410" height="128" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="90" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#2563EB">Active Health Probes (InstanceMonitor)</text>
+<text x="90" y="324" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• PING + INFO per primary (multi-site: 1s / 500ms)</text>
+<text x="90" y="344" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Cluster: SHARDS/SLOTS; Sentinel: +switch-master</text>
+<text x="90" y="364" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Publishes unreachable_mask: u32 in (host,port) order</text>
+<text x="90" y="384" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Freshness: 3*probe + max(2*timeout, sentinel) = 4s</text>
+
+<rect x="76" y="420" width="410" height="126" rx="10" fill="#F3FBF9" stroke="#A7F3D0" stroke-width="1.2"/>
+<text x="90" y="442" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0E7C6B">ReplicationReader (1 Thread / Site)</text>
+<text x="90" y="464" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• Polls INFO activeredis up to max_primaries = 32</text>
+<text x="90" y="484" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• &gt;32 primaries -&gt; primaries_exceed_limit (fail-closed)</text>
+<text x="90" y="504" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Reads link state, lag, stall, recovery &amp; apply drops</text>
+<text x="90" y="524" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Isolates dead-site timeouts from peer site readings</text>
+
+<rect x="76" y="558" width="410" height="104" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="90" y="580" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#D97706">Passive Data-Plane Windows</text>
+<text x="90" y="602" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• Sliding rings: shortWindow (10s) / longWindow (60s)</text>
+<text x="90" y="622" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Tracks dial faults, fault ratio, slow cmds (&gt;64ms)</text>
+<text x="90" y="642" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Drives degraded state only (never auto-failover)</text>
+
+<!-- Arrow 1 -> 2 -->
+<path d="M502 453 H538" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#arrow-blue)"/>
+
+<!-- Stage 2 -->
+<rect x="542" y="228" width="442" height="450" rx="14" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
+<rect x="558" y="242" width="86" height="24" rx="12" fill="#0E7C6B"/>
+<text x="601" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">STAGE 2</text>
+<text x="656" y="259" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C">Policy Engine &amp; Corroboration</text>
+
+<rect x="558" y="280" width="410" height="128" rx="10" fill="#F3FBF9" stroke="#A7F3D0" stroke-width="1.2"/>
+<text x="572" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0E7C6B">Matched Per-Shard Corroboration</text>
+<text x="572" y="324" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• Matches bit k -&gt; shard_id across local &amp; peer views</text>
+<text x="572" y="344" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Shard down iff local fail + &gt;=1 peer down + 0 alive</text>
+<text x="572" y="364" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• 3+ site veto: peer with down=0 &amp; alive&gt;0 vetoes down</text>
+<text x="572" y="384" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Applies exceedsFraction(siteDownPrimaryFraction=0.5)</text>
+
+<rect x="558" y="420" width="410" height="126" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="572" y="442" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#16243C">10 Rules (1s Eval) &amp; Site Truth Table</text>
+<text x="572" y="464" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• site_down (&gt;=3 rounds) + peer_sees_site_down -&gt; down</text>
+<text x="572" y="484" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Missing/refuted peer -&gt; suspect (blocks failover)</text>
+<text x="572" y="504" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• apply_errors_increased -&gt; latches integrity_alarm</text>
+<text x="572" y="524" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• States: unknown | down | suspect | partial | degraded | up</text>
+
+<rect x="558" y="558" width="410" height="104" rx="10" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="572" y="580" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#2563EB">5-Item Target Admission &amp; Output</text>
+<text x="572" y="602" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• probe, recovery, capability, replication, integrity</text>
+<text x="572" y="622" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Ranks healthy targets by priority (targetStable: 30s)</text>
+<text x="572" y="642" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Emits /recommendations (valid_for: 2.5s, blocked_by)</text>
+
+<!-- Arrow 2 -> 3 -->
+<path d="M984 453 H1012" fill="none" stroke="#7C3AED" stroke-width="2.4" marker-end="url(#arrow-violet)"/>
+
+<!-- Stage 3 -->
+<rect x="1016" y="228" width="442" height="450" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" filter="url(#card-shadow)"/>
+<rect x="1032" y="242" width="86" height="24" rx="12" fill="#7C3AED"/>
+<text x="1075" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">STAGE 3</text>
+<text x="1130" y="259" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C">Quorum, HA &amp; Safety Gates</text>
+
+<rect x="1032" y="280" width="410" height="128" rx="10" fill="#FAF5FF" stroke="#DDD6FE" stroke-width="1.2"/>
+<text x="1046" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#7C3AED">Strict Multi-Pod Vote Qualification</text>
+<text x="1046" y="324" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• Polls active Pods every 2s (skips podNeverStarted)</text>
+<text x="1046" y="344" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Checks Pod now_ms &lt; evaluated_at + valid_for</text>
+<text x="1046" y="364" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Matches generation, policyVersion/Hash &amp; owner=down</text>
+<text x="1046" y="384" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Blocks on ANY-pod or persisted status integrityAlarm</text>
+
+<rect x="1032" y="420" width="410" height="126" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="1046" y="442" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#16243C">HA Quorum &amp; Anti-Flap Guards</text>
+<text x="1046" y="464" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• Strict majority: votes &gt;= floor(N / 2) + 1</text>
+<text x="1046" y="484" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• CEL: replicas &gt;= 3 + hard hostname PodAntiAffinity</text>
+<text x="1046" y="504" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• quorumHold (2s), minDwell (5m), maxSwitches/hr (3)</text>
+<text x="1046" y="524" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• HotStandby: 4-layer hard block on auto-switch</text>
+
+<rect x="1032" y="558" width="410" height="104" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
+<text x="1046" y="580" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#DC2626">Decoupled Alerting &amp; Emergency Freeze</text>
+<text x="1046" y="602" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• ZixyFailoverConditionMet fires during suspend/dwell</text>
+<text x="1046" y="622" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Freeze via suspend: true (0 Pod rollout via Overlay)</text>
+<text x="1046" y="642" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Never flip mode: Manual mid-incident (rolls Pods)</text>
+
+<!-- Arrow 3 -> 4 -->
+<path d="M1458 453 H1494" fill="none" stroke="#DC2626" stroke-width="2.4" marker-end="url(#arrow-red)"/>
+
+<!-- Stage 4 -->
+<rect x="1498" y="228" width="442" height="450" rx="14" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8" filter="url(#card-shadow)"/>
+<rect x="1514" y="242" width="86" height="24" rx="12" fill="#DC2626"/>
+<text x="1557" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">STAGE 4</text>
+<text x="1612" y="259" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C">CAS Authority &amp; Fencing</text>
+
+<rect x="1514" y="280" width="410" height="128" rx="10" fill="#FAF5FF" stroke="#DDD6FE" stroke-width="1.2"/>
+<text x="1528" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#7C3AED">Persist First, Command Next (CAS)</text>
+<text x="1528" y="324" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• resourceVersion CAS on status.switchover (no retry)</text>
+<text x="1528" y="344" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Direct APIReader bypasses cache on ops &amp; recovery</text>
+<text x="1528" y="364" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Next turn sends POST /switch (prepare/commit/FO)</text>
+<text x="1528" y="384" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Contradiction / rollback -&gt; Unconfirmed (halt all)</text>
+
+<rect x="1514" y="420" width="410" height="126" rx="10" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="1528" y="442" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#2563EB">Monotonic Generation Fencing</text>
+<text x="1528" y="464" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• New/restarted Pods boot .closed (refuse traffic)</text>
+<text x="1528" y="484" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• emptyDir /var/run/zixy/generation-floor (restarts)</text>
+<text x="1528" y="504" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• &lt;name&gt;-startup-intent ConfigMap (0 Pod rollout)</text>
+<text x="1528" y="524" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Every switch or abort consumes +1 gen (no replay)</text>
+
+<rect x="1514" y="558" width="410" height="104" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
+<text x="1528" y="580" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#DC2626">Data-Plane TCP Connection Fencing</text>
+<text x="1528" y="602" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#16243C">• SO_LINGER{1,0} drops local send queue (0 FIN_WAIT_1)</text>
+<text x="1528" y="622" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Linux TCP_USER_TIMEOUT (15s) bounds crash orphans</text>
+<text x="1528" y="642" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.4" fill="#55637A">• Node recovery resets PendingLost backoff (30s-&gt;0s)</text>
+
+<!-- Bottom Panel: Matched Per-Shard Corroboration Examples -->
+<rect x="36" y="724" width="1928" height="330" rx="16" fill="#FFFFFF" stroke="#D8E3F0" stroke-width="1.6"/>
+<text x="60" y="756" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="18.5" font-weight="700" fill="#16243C">Matched Per-Shard Peer Corroboration in Action (Example 3-Shard Cluster, siteDownPrimaryFraction = 0.5)</text>
+<text x="60" y="778" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#55637A">A shard counts toward failover corroboration only when the SAME shard_id is locally unreachable AND down on &gt;=1 peer with zero peers reporting it alive</text>
+
+<!-- Case A: Single-side partition -->
+<rect x="60" y="796" width="606" height="236" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="76" y="810" width="114" height="22" rx="11" fill="#D97706"/>
+<text x="133" y="825" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">FAILOVER BLOCKED</text>
+<text x="202" y="826" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C">1. Single-Side Gateway Partition</text>
+
+<text x="76" y="858" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#16243C">Local Pod probe view (dc-a):</text>
+<rect x="286" y="842" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="326" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S0: down</text>
+<rect x="376" y="842" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="416" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S1: down</text>
+<rect x="466" y="842" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="506" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S2: down</text>
+
+<text x="76" y="896" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#16243C">Peer dc-b INFO activeredis:</text>
+<rect x="286" y="880" width="80" height="24" rx="5" fill="#DCFCE7" stroke="#0E7C6B" stroke-width="1.1"/><text x="326" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">S0: alive</text>
+<rect x="376" y="880" width="80" height="24" rx="5" fill="#DCFCE7" stroke="#0E7C6B" stroke-width="1.1"/><text x="416" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">S1: alive</text>
+<rect x="466" y="880" width="80" height="24" rx="5" fill="#DCFCE7" stroke="#0E7C6B" stroke-width="1.1"/><text x="506" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">S2: alive</text>
+
+<rect x="76" y="922" width="574" height="94" rx="8" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="90" y="945" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#D97706">Corroborated down = 0 / 3 (exceedsFraction = false)</text>
+<text x="90" y="968" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#16243C">• Owner site state -&gt; suspect (reason: peer_sees_replicating)</text>
+<text x="90" y="988" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#55637A">• Recommendation carries blocked_by: ["peer_sees_replicating"]</text>
+<text x="90" y="1008" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#55637A">• Prevents split-brain during gateway-only network/TLS/auth faults</text>
+
+<!-- Case B: Mismatched partial shards -->
+<rect x="694" y="796" width="606" height="236" rx="12" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="710" y="810" width="114" height="22" rx="11" fill="#DC2626"/>
+<text x="767" y="825" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">FAILOVER BLOCKED</text>
+<text x="836" y="826" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C">2. Mismatched Shards / 3-Site Veto</text>
+
+<text x="710" y="858" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#16243C">Local Pod probe view (dc-a):</text>
+<rect x="920" y="842" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="960" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S0: down</text>
+<rect x="1010" y="842" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="1050" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S1: down</text>
+<rect x="1100" y="842" width="80" height="24" rx="5" fill="#DCFCE7" stroke="#0E7C6B" stroke-width="1.1"/><text x="1140" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">S2: up</text>
+
+<text x="710" y="896" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#16243C">Peer dc-b INFO activeredis:</text>
+<rect x="920" y="880" width="80" height="24" rx="5" fill="#DCFCE7" stroke="#0E7C6B" stroke-width="1.1"/><text x="960" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">S0: alive</text>
+<rect x="1010" y="880" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="1050" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S1: down</text>
+<rect x="1100" y="880" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="1140" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S2: down</text>
+
+<rect x="710" y="922" width="574" height="94" rx="8" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.2"/>
+<text x="724" y="945" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#DC2626">Intersection {S1} = 1 / 3 &lt;= 0.5 (exceedsFraction = false)</text>
+<text x="724" y="968" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#16243C">• Both sides see 2/3 down independently, but only S1 matches</text>
+<text x="724" y="988" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#55637A">• Stays suspect (peer_sees_replicating) -&gt; zero false failover</text>
+<text x="724" y="1008" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#55637A">• In 3+ sites, peer C seeing {alive, unknown, unknown} also vetoes</text>
+
+<!-- Case C: Matched partial outage -->
+<rect x="1328" y="796" width="606" height="236" rx="12" fill="#F3FBF9" stroke="#0E7C6B" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="1344" y="810" width="134" height="22" rx="11" fill="#0E7C6B"/>
+<text x="1411" y="825" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">FAILOVER UNBLOCKED</text>
+<text x="1490" y="826" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#16243C">3. Matched Partial-Shard Outage</text>
+
+<text x="1344" y="858" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#16243C">Local Pod probe view (dc-a):</text>
+<rect x="1554" y="842" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="1594" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S0: down</text>
+<rect x="1644" y="842" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="1684" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S1: down</text>
+<rect x="1734" y="842" width="80" height="24" rx="5" fill="#DCFCE7" stroke="#0E7C6B" stroke-width="1.1"/><text x="1774" y="858" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">S2: up</text>
+
+<text x="1344" y="896" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#16243C">Peer dc-b INFO activeredis:</text>
+<rect x="1554" y="880" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="1594" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S0: down</text>
+<rect x="1644" y="880" width="80" height="24" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/><text x="1684" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#DC2626" text-anchor="middle">S1: down</text>
+<rect x="1734" y="880" width="80" height="24" rx="5" fill="#DCFCE7" stroke="#0E7C6B" stroke-width="1.1"/><text x="1774" y="896" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#0E7C6B" text-anchor="middle">S2: alive</text>
+
+<rect x="1344" y="922" width="574" height="94" rx="8" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2"/>
+<text x="1358" y="945" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0E7C6B">Intersection {S0, S1} = 2 / 3 &gt; 0.5 (exceedsFraction = true)</text>
+<text x="1358" y="968" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#16243C">• Both local and peer corroborate the exact same failed shards</text>
+<text x="1358" y="988" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#55637A">• peer_sees_site_down == 1 -&gt; owner state = down</text>
+<text x="1358" y="1008" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#55637A">• Unblocks real partial-shard outages (e.g. 2/3 or 4/6 shards)</text>
+
+<!-- Footer note -->
+<line x1="36" y1="1084" x2="1964" y2="1084" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1000" y="1108" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" fill="#64748B" text-anchor="middle">Alauda Data Services Cache Proxy · Switchover decision pipeline verified against zixy policy engine and zixy-operator orchestrator</text>
+</svg>

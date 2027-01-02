@@ -83,7 +83,7 @@
 <text x="1016.5" y="409.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#7C3AED" text-anchor="middle">zixy-system</text>
 <text x="637" y="437" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Mode: AllNamespaces (Cluster) | --leader-elect=true</text>
 <text x="637" y="458" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Replicas: 1 default (scale to 2+ for Auto Failback)</text>
-<text x="637" y="479" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Safety: --enable-auto-failover=false (default, ECO-2547)</text>
+<text x="637" y="479" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Safety: --enable-auto-failover=false (fail-closed default)</text>
 <text x="637" y="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Startup probe: discovers Cache E1/E2 CRDs via RESTMapper</text>
 <text x="637" y="521" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Note: installing E1/E2 later requires restarting zixy-operator</text>
 <rect x="621" y="578" width="458" height="92" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
@@ -96,7 +96,7 @@
 <rect x="621" y="686" width="458" height="86" rx="12" fill="#FFFFFF" stroke="#0E7C6B" stroke-width="1.8" filter="url(#card-shadow)"/>
 <g stroke="#0E7C6B" stroke-width="1.7" fill="#FFFFFF"><circle cx="647" cy="713" r="10"/><path d="M647 707 V713 L651.5 715.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
 <text x="667" y="717" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">Observability Auto-Install (10m leader loop)</text>
-<text x="637" y="741" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Reconciles ServiceMonitor, PrometheusRule (20 alerts),</text>
+<text x="637" y="741" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">Reconciles ServiceMonitor, PrometheusRule (25 alerts),</text>
 <text x="637" y="761" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#55637A" text-anchor="start">and ACP MonitorDashboard (cpaas-system) when CRDs exist</text>
 <rect x="1170" y="304" width="470" height="488" rx="16" fill="#F7FAFD" stroke="#D8E3F0" stroke-width="1.6"/>
 <text x="1192" y="336" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#16243C" text-anchor="start">Step 3 · Workload Namespace</text>

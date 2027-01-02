@@ -17,7 +17,7 @@ authentication and authorization enabled by default, and expose `/healthz`,
 the cluster-internal `<name>-admin` Service. The operator (`zixy-operator`)
 exposes multi-site switchover metrics (`zixy_operator_*`) over HTTPS on port
 `8443` with the same Kubernetes RBAC check. It also reconciles cluster-wide
-`ServiceMonitor` resources, the 20-alert `PrometheusRule/zixy-switchover` rule
+`ServiceMonitor` resources, the 25-alert `PrometheusRule/zixy-switchover` rule
 set, and embedded Alauda Container Platform `MonitorDashboard` resources.
 
 ## Before you begin
@@ -153,7 +153,7 @@ operator namespace `POD_NAMESPACE`), both labeled `prometheus: kube-prometheus`:
 `SERVICEMONITOR_NAMESPACE`. If you set `SERVICEMONITOR_NAMESPACE` to a
 different namespace from where `zixy-operator` runs, Prometheus cannot discover
 `Service/zixy-operator-controller-manager-metrics-service`. Operator
-`zixy_operator_*` metrics stop scraping, and all 10 `zixy-operator.switchover`
+`zixy_operator_*` metrics stop scraping, and all 13 `zixy-operator.switchover`
 alerts stay silent. Leave `SERVICEMONITOR_NAMESPACE` unset (defaulting to
 `POD_NAMESPACE`) unless you manage operator scraping separately.
 </Directive>
@@ -210,7 +210,7 @@ namespaced `ServiceMonitor/<name>` with the same scrape interval,
 <Directive type="warning" title="Side effects of SKIP_SERVICEMONITOR_INSTALL=true">
 - Setting `SKIP_SERVICEMONITOR_INSTALL=true` skips **both**
   `ServiceMonitor/zixy-gateway` and `ServiceMonitor/zixy-operator`. On a fresh
-  install, `zixy_operator_*` metrics stop scraping and all 10
+  install, `zixy_operator_*` metrics stop scraping and all 13
   `zixy-operator.switchover` alerts stay silent even though
   `PrometheusRule/zixy-switchover` is installed. Create a manual
   `ServiceMonitor` for `zixy-operator` (shown below) to keep operator metrics
@@ -340,25 +340,28 @@ Unless `SKIP_PROMETHEUSRULE_INSTALL=true`, `zixy-operator` installs
 `PrometheusRule/zixy-switchover` (matching `config/prometheus/rules.yaml`) with
 labels `prometheus: kube-prometheus`, `role: alert-rules`,
 `app.kubernetes.io/name: zixy-gateway`, and
-`app.kubernetes.io/managed-by: zixy-operator`. It defines **20 alert rules**
+`app.kubernetes.io/managed-by: zixy-operator`. It defines **25 alert rules**
 across three rule groups.
 
-### Group `zixy-operator.switchover` (10 orchestrator alerts)
+### Group `zixy-operator.switchover` (13 orchestrator alerts)
 
 | Alert | Severity | `for` | PromQL expression | Trigger condition |
 | --- | --- | --- | --- | --- |
-| `ZixyFailoverConditionMet` | `warning` | `15s` | `zixy_operator_failover_condition_met == 1` | A majority of active gateway Pods confirmed the owner down and recommends an unblocked failover (evaluates in both `Manual` and `Auto` modes). |
+| `ZixyFailoverConditionMet` | `warning` | `15s` | `zixy_operator_failover_condition_met == 1` | A majority of active gateway Pods confirmed the owner down and recommends a failover whose condition and target safety gates are met. Evaluates in both `Manual` and `Auto` modes independently of execution-time guards (`suspend`, `minDwell`, `budget_exhausted`). |
 | `ZixyAutoFailoverPendingQuorum` | `warning` | `0s` | `zixy_operator_pending_quorum{action="failover"} == 1` | Automatic failover conditions and guards are met; waiting out `quorumHold`. |
 | `ZixyAutoFailoverTriggered` | `warning` | `0s` | `increase(zixy_operator_switches_total{trigger="auto",kind="failover",outcome="failed_over"}[5m]) > 0` | Operator executed an automatic failover to a healthy peer site. Because the counter series starts on its first increment (including after an operator restart), `increase(...[5m])` can evaluate to `0` on the very first automatic failover; check `status.switchover.lastSwitch`. |
 | `ZixySwitchoverRecommendationsDiverge` | `warning` | `30s` | `zixy_operator_recommendations_diverge == 1` | At least one Pod recommends failover, and Pods disagree. Automatic failover is blocked when no target holds a majority; a minority vote for another target also fires this alert without blocking failover to the majority target. |
-| `ZixyAutoModeDegraded` | `warning` | `1m` | `zixy_operator_auto_degraded_info == 1` | Gateway with `switchover.mode: Auto` degraded to `effectiveMode: Manual`. `$labels.reason` carries the normalized reason; `other` covers reasons such as `architecture_mismatch` and `owner_unconfirmed` (inspect `status.switchover.effectiveModeReason`). |
+| `ZixyAutoModeDegraded` | `warning` | `1m` | `zixy_operator_auto_degraded_info == 1` | Gateway with `switchover.mode: Auto` degraded to `effectiveMode: Manual`. `$labels.reason` carries the normalized reason (`auto_failover_not_open`, `hot_standby`, `suspended`, `budget_exhausted`, `policy_rollout`, `capability_unsupported`, `orchestration_none`, `architecture_unknown`, `architecture_mismatch`, `sites_not_accepted`, `owner_unconfirmed`, `unknown`, or `other`; inspect `status.switchover.effectiveModeReason`). |
 | `ZixyFailbackReady` | `info` | `1m` | `zixy_operator_failback_ready == 1` | Higher-priority departed site satisfied convergence and `stablePeriod` preconditions for failback. |
 | `ZixyAutoFailbackDisabled` | `warning` | `30s` | `zixy_operator_auto_failback_disabled == 1` | Automatic failback latched off after repeated aborted attempts, a probation violation, or a lost or contradicted decision record (`status_lost`). Also fires on `Manual` gateways for `status_lost` until `AcceptOwner` clears the latch. |
 | `ZixySwitchStuck` | `critical` | `15s` | `zixy_operator_switch_stuck == 1` | Active switchover or failover attempt exceeded `maxPrepare` without converging across all Pods. Also fires with `ZixySwitchOwnerUnconfirmed` while the owner is unconfirmed (reason `OwnerUnconfirmed`). |
+| `ZixySwitchUnacknowledgedPods` | `critical` | `0s` | `zixy_operator_switch_unacknowledged_pods > 0` | A `Committing` or `Aborted` switch decision finalized via the bounded escape hatch past `maxPrepare` while one or more gateway Pods were unreachable. Inspect `status.switchover.lastSwitch.unacknowledgedPods` and verify Pod convergence or submit `AcceptOwner`. |
 | `ZixySwitchOwnerUnconfirmed` | `critical` | `15s` | `zixy_operator_switch_unconfirmed == 1` | Decision record was lost or contradicted (`phase: Unconfirmed`); requires `AcceptOwner`. |
 | `ZixySwitchUnknownWriterDetected` | `critical` | `0s` | `zixy_operator_unknown_writers > 0` | Unknown gateway-tagged writer entry observed on a non-owner site (potential split-brain writer). |
+| `ZixySiteIntegrityAlarm` | `critical` | `0s` | `zixy_operator_site_integrity_alarm == 1` | Replicated writes failed to apply on `$labels.site` (`status.sites[].integrityAlarm: true`). Automatic failover and non-forced switches to that site remain blocked until data consistency is verified and `ClearIntegrityAlarm` succeeds. |
+| `ZixyLateFailoverAcknowledgement` | `critical` | `0s` | `zixy_operator_late_failover_acknowledgements > 0` | One or more gateway Pods missed the initial failover wave and sent requests to the old owner site (`oldOwnerRequests > 0`) before adopting the new owner. Inspect `lateAcknowledgements` in `lastSwitch` and `history`, verify cross-site data consistency, and submit `AcceptOwner`. |
 
-### Group `zixy-gateway.switchover` (6 data-plane alerts)
+### Group `zixy-gateway.switchover` (8 data-plane alerts)
 
 | Alert | Severity | `for` | PromQL expression | Trigger condition |
 | --- | --- | --- | --- | --- |
@@ -368,6 +371,8 @@ across three rule groups.
 | `ZixyGatewayUnknownWriterConnections` | `critical` | `0s` | `zixy_switch_unknown_writer_connections > 0` | Gateway Pod detected active unknown gateway-tagged writer connections on a non-owner site (`$labels.site`). |
 | `ZixyOrchestrationSyncStale` | `warning` | `1m` | `zixy_orchestration_sync_age_seconds > 30` | Gateway Pod has not received a periodic sync heartbeat from `zixy-operator` for over 30 seconds. Pods that never received an initial sync do not emit this metric; check the **Unsynced Pods** panel on `zixy-switchover-dashboard`. |
 | `ZixyPostCommitIdentityChanged` | `warning` | `0s` | `increase(zixy_switch_post_commit_identity_changed_total[5m]) > 0` | Backend primary identity or slot layout changed on `$labels.site` shortly after a committed switch. |
+| `ZixyReplicationLagHigh` | `warning` | `1m` | `zixy_policy_rule_state{rule="replication_lag_high"} == 2` | The `replication_lag_high` policy rule is firing for `$labels.site` (inspect `zixy_convergence_lag_bytes`). Planned switchover, failback, and recovery point objective (RPO) safety may be impacted until replication catches up. |
+| `ZixyReplicationStalled` | `critical` | `30s` | `zixy_policy_rule_state{rule="replication_stalled"} == 2` | The `replication_stalled` policy rule is firing for `$labels.site` (inspect `zixy_site_link_stalled_seconds`). Investigate inter-site replication immediately to protect RPO. |
 
 ### Group `zixy-gateway.tls` (4 TLS alerts)
 
@@ -392,21 +397,24 @@ the operator restarts.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `zixy_operator_failover_condition_met` | Gauge | `namespace`, `gateway` | `1` when a majority of active Pods confirms the owner down and recommends an unblocked failover (`0` otherwise); evaluates in both `Manual` and `Auto` modes. |
+| `zixy_operator_failover_condition_met` | Gauge | `namespace`, `gateway` | `1` when a corroborated majority of active Pods confirms the owner down and recommends a failover whose condition and target safety gates are met (`0` otherwise); evaluates in both `Manual` and `Auto` modes independently of execution-time guards (`suspend`, `minDwell`, `budget_exhausted`). |
 | `zixy_operator_failover_quorum_votes` | Gauge | `namespace`, `gateway` | Active Pods voting for the winning unblocked failover target in the latest `Serving` evaluation (`0` when no target reaches a majority or outside `Serving`). |
 | `zixy_operator_failover_quorum_total` | Gauge | `namespace`, `gateway` | Total active Pods evaluated for failover quorum in the latest `Serving` evaluation (`0` outside `Serving`). |
 | `zixy_operator_pending_quorum` | Gauge | `namespace`, `gateway`, `action` | `1` while an automatic switch (`action="failover"` or `"failback"`) holds for `quorumHold`. |
 | `zixy_operator_recommendations_diverge` | Gauge | `namespace`, `gateway` | `1` when at least one Pod recommends failover and Pods disagree (no target holds a majority, or a minority Pod votes for another target). |
 | `zixy_operator_effective_mode` | Gauge | `namespace`, `gateway`, `mode` | One-hot gauge (`mode="manual"` or `"auto"`) for the gateway's effective switchover mode. |
 | `zixy_operator_auto_degraded` | Gauge | `namespace`, `gateway` | `1` when `spec.switchover.mode` is `Auto` but `effectiveMode` degraded to `Manual`. |
-| `zixy_operator_auto_degraded_info` | Gauge | `namespace`, `gateway`, `reason` | Value `1` while degraded (removed when resolved). `reason` is `auto_failover_not_open`, `hot_standby`, `suspended`, `budget_exhausted`, `policy_rollout`, `capability_unsupported`, `orchestration_none`, `architecture_unknown`, `sites_not_accepted`, `unknown`, or `other` (for reasons such as `architecture_mismatch` and `owner_unconfirmed`; check `status.switchover.effectiveModeReason`). |
+| `zixy_operator_auto_degraded_info` | Gauge | `namespace`, `gateway`, `reason` | Value `1` while degraded (removed when resolved). `reason` is `auto_failover_not_open`, `hot_standby`, `suspended`, `budget_exhausted`, `policy_rollout`, `capability_unsupported`, `orchestration_none`, `architecture_unknown`, `architecture_mismatch`, `sites_not_accepted`, `owner_unconfirmed`, `unknown`, or `other` (check `status.switchover.effectiveModeReason`). |
 | `zixy_operator_failback_ready` | Gauge | `namespace`, `gateway` | `1` when an active failover episode satisfies failback preconditions and `stablePeriod`. |
 | `zixy_operator_auto_failback_disabled` | Gauge | `namespace`, `gateway` | `1` when automatic failback is latched off globally or for a site. |
 | `zixy_operator_switch_in_progress` | Gauge | `namespace`, `gateway` | `1` while a switchover, failover, or failback attempt is active. |
 | `zixy_operator_switch_stuck` | Gauge | `namespace`, `gateway` | `1` when the `SwitchStuck` Condition is `True`. |
 | `zixy_operator_switch_unconfirmed` | Gauge | `namespace`, `gateway` | `1` when `status.switchover.phase` is `Unconfirmed`. |
+| `zixy_operator_switch_unacknowledged_pods` | Gauge | `namespace`, `gateway` | Number of unique gateway Pods listed in `unacknowledgedPods` on switch decisions finalized via the escape hatch and not yet converged or superseded by `AcceptOwner`. |
 | `zixy_operator_unknown_writers` | Gauge | `namespace`, `gateway` | Count of unknown-writer entries currently in `status.switchover.unknownWriters` (each entry can cover multiple connections). |
 | `zixy_operator_auto_switches_last_hour` | Gauge | `namespace`, `gateway` | Automatic switches recorded in the rolling 1-hour budget window. |
+| `zixy_operator_site_integrity_alarm` | Gauge | `namespace`, `gateway`, `site` | `1` while `status.sites[].integrityAlarm` is latched `true` for that site (`0` otherwise). |
+| `zixy_operator_late_failover_acknowledgements` | Gauge | `namespace`, `gateway` | Number of gateway Pods with persisted unaccepted late failover acknowledgements (`oldOwnerRequests > 0`) on the active attempt or any unaccepted failover in `history` or `lastSwitch`. |
 | `zixy_operator_switches_total` | Counter | `namespace`, `gateway`, `trigger`, `kind`, `outcome` | Completed switch decisions (`trigger`: `auto`, `manual`, `site_removal`, `unknown`; `kind`: `planned`, `failover`, `failback`, `accept_owner`, `clear_integrity_alarm`, `unknown`; `outcome`: `committed`, `failed_over`, `aborted`, `superseded`, `succeeded`, `unknown`). |
 
 ### Data-plane gateway metrics (`zixy_*` and `process_*`)

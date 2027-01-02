@@ -1,0 +1,607 @@
+---
+weight: 15
+i18n:
+  title:
+    zh: 切换机制与决策逻辑
+title: Switchover mechanics and decision logic
+---
+
+# Switchover mechanics and decision logic
+
+{/* cspell:ignore zixy zixygateway zixygatewayoperation activeredis peerof precheck */}
+
+This reference details the control-plane and data-plane mechanics that govern
+multi-site switching in `zixy-operator` and `zixy` over Alauda Data Services
+Cache E1 (Redis® server 7.2 with the active-redis module). Use it to reason
+about failure detection boundaries, quorum math, high availability (HA)
+scheduling prerequisites, mid-switch edge cases, and incident response before
+enabling automatic switching.
+
+<Directive type="info" title="Fail-closed defaults and scope">
+  Automatic switching is disabled by default at three independent layers:
+  `--enable-auto-failover=false` on `zixy-operator`, `spec.switchover.mode:
+  Manual`, and `spec.switchover.failback.mode: Manual`. All orchestrated
+  switching (`spec.switchover.orchestration: Operator`) applies exclusively to
+  Alauda Data Services Cache E1 (`Redis` server 7.2); Alauda Data Services
+  Cache E2 (Valkey® technology) runs only under `orchestration: None` with a
+  static owner.
+</Directive>
+
+## Control-plane and data-plane authority and fencing
+
+Multi-site ownership follows a strict separation of powers: gateway Pods
+(`zixy`) observe backends independently and compute read-only recommendations,
+while `zixy-operator` is the single writer that commits routing decisions and
+sends `/switch` commands. A gateway Pod never changes its routed owner on its
+own.
+
+### Single-writer CAS decision record and direct API reads
+
+`ZixyGateway.status.switchover` is the authoritative routing record (`owner`,
+`generation`, `phase`, `attempt`, `participants`, `watermark`, `episode`, and
+`lastSwitch`).
+
+- **Persist first, command next**: Every phase transition writes
+  `status.switchover` using a Kubernetes `resourceVersion` compare-and-swap
+  (CAS) update with no same-pass retry. `zixy-operator` never issues a phase
+  command (`prepare`, `quiesce`, `commit`, `failover`, or `abort`) in the same
+  reconcile pass that persists the decision.
+- **Direct `APIReader` reads**: Operation reads and record-recovery paths
+  bypass the informer cache and read directly from the Kubernetes API server
+  through `APIReader`, avoiding stale cache decisions during leader failover or
+  rapid state transitions.
+- **Monotonic generation consumption**: `generation` starts at `1`. Every
+  switch attempt—committed, failed over, or aborted—advances `generation` by at
+  least `1`, so delayed or replayed `/switch` requests cannot revive a prior
+  owner.
+
+### Pod boot fencing: `.closed`, generation floor, and `startup-intent.json`
+
+Every orchestrated multi-site Pod enforces three startup fences against stale
+routing:
+
+| Fence layer | Backing store | Survives | Runtime behavior |
+| --- | --- | --- | --- |
+| Initial participant state | Pod memory (`participant.zig`) | — | New or restarted Pods boot in `.closed` state, refusing client traffic and rejecting `prepare`/`quiesce` until `zixy-operator` delivers the authoritative owner via `POST /switch`. |
+| Generation floor | `/var/run/zixy/generation-floor` (disk-backed `emptyDir`, `1Mi`) | Container crash / restart inside the same Pod | `zixy` atomically writes its highest accepted generation to disk. On restart, it rejects any command carrying a lower generation. |
+| Startup intent | `<name>-startup-intent` ConfigMap mounted at `/etc/gateway/intent/startup-intent.json` | Pod deletion / node reschedule (excluded from `config-checksum`) | Carries monotonic `generation`, confirmed `owner`, `policy_version`, and `policy`. A recreated Pod takes `max(generation-floor, startup-intent.generation)` as its floor. Runtime configuration precedence is `sync > startup_intent_file > config`. |
+
+### Contradiction detection (`Unconfirmed`) and `AcceptOwner` recovery
+
+Before planning or sending commands, `zixy-operator` checks `status.switchover`
+against every running Pod's `GET /switch` state (including `generation_floor`)
+and `<name>-startup-intent`. If any Pod or startup intent reports a higher
+generation—or a different owner for the same generation—the operator assumes
+decision-record loss or rollback, emits `RecordContradicted` or
+`RebuiltRecordRejected`, transitions to `phase: Unconfirmed`, halts all
+commands and config renders, and latches automatic failback off
+(`status_lost`).
+
+Automatic rebuild from `Unconfirmed` succeeds only when all four conditions
+hold simultaneously:
+
+1. Every active recorded Pod responds for this `ZixyGateway` UID.
+2. No Pod is held inside an uncommitted attempt (`preparing`, `drained`,
+   `quiescing`, or `quiesced`).
+3. Every `open` Pod at the highest observed generation agrees on one known
+   site.
+4. `startup-intent.json` does not disagree.
+
+If any condition fails, an administrator must submit an `AcceptOwner`
+`ZixyGatewayOperation`. `zixy-operator` then delivers a confirming failover to
+the chosen owner. When any active Pod is unreachable at the time `AcceptOwner`
+runs, the operator jumps the confirming generation to `max(generation + 1,
+now.Unix())` so a partitioned Pod returning later cannot collide with the new
+epoch.
+
+### Four-layer `HotStandby` automatic-switch block
+
+`HotStandby` (`peerof`) pairs use asymmetric primary/standby replication whose
+reversal lives outside the gateway in `redis-operator`. Four independent layers
+block automatic switching and automatic site-removal traffic moves on
+`HotStandby` gateways:
+
+1. **Admission webhook**: Rejects `CREATE` requests that set
+   `spec.switchover.mode: Auto` or `spec.switchover.failback.mode: Auto` on
+   `HotStandby` sites.
+2. **Configuration renderer**: Keeps rendered `zixy` `switch_mode` at `manual`
+   whenever the gateway architecture is `HotStandby` or unsettled.
+3. **Continuous site verification**: Marks mixed `mesh`/`peerof` or
+   architecture mismatches on `SitesAccepted`, downgrading `effectiveMode` to
+   `Manual`.
+4. **Runtime orchestrator and site removal**: Refuses automatic failover,
+   automatic failback, and automatic `SiteRemoval` switches
+   (`effectiveModeReason: hot_standby`), waiting for a manual
+   `ZixyGatewayOperation`.
+
+## Health probing, signal pipeline, and detection boundaries
+
+![Multi-site switchover end-to-end decision pipeline covering Stage 1 active probes and ReplicationReader, Stage 2 matched per-shard peer corroboration and 10 built-in policy rules, Stage 3 multi-Pod quorum and HA prerequisites, Stage 4 CAS authority and TCP fencing, and three matched per-shard corroboration scenarios](../../assets/switchover-decision-pipeline.svg)
+
+Each gateway Pod runs an independent observation and policy pipeline per site.
+Kubelet `livenessProbe` checks `/livez` (loopback TCP to `zixy`) rather than
+`/healthz`, so a backend site outage never triggers a gateway Pod restart
+storm.
+
+### Active probes, discovery, and `ReplicationReader`
+
+- **Active health probing (`InstanceMonitor`)**: Each site runs a dedicated
+  control loop issuing active `PING` and `INFO` probes against discovered
+  primaries, plus topology discovery (`CLUSTER SHARDS` with `CLUSTER SLOTS`
+  fallback in `cluster` mode; Sentinel quorum discovery and `+switch-master`
+  subscriptions in `sentinel` mode; static topology in `standalone` mode). Data
+  workers also feed lock-free adaptive triggers (`moved`, `connect_error`,
+  `provider_event`, `500ms` cooldown) to accelerate discovery refresh.
+- **Multi-site probe defaults**: `zixy-operator` renders multi-site gateways
+  with `health.probe_interval: 1000` (`1s`) and `health.timeout: 500` (`500ms`)
+  (standalone `zixy` defaults outside the operator are `5000ms` and `2000ms`).
+  `site_down` fires after `3` consecutive failed probe rounds (~3 to 3.5 seconds
+  under default multi-site timings).
+- **Per-site `ReplicationReader`**: Each site owns a dedicated reader thread
+  polling `INFO activeredis` across its slot-holding primaries so a blackholed
+  owner never stalls peer readings needed for corroboration. `ReplicationReader`
+  tracks up to **`max_primaries = 32`** slot-holding primaries per site. If a
+  site exceeds `32` primaries (or a primary hostname exceeds `gate_runner`'s
+  endpoint buffer), `zixy` fails closed with explicit capability reason
+  `primaries_exceed_limit` (or `primary_host_too_long`) rather than silently
+  truncating shards.
+- **Observation and evidence freshness bounds**:
+  - Probe observation freshness: `max_observation_age_ms = 3 * probe_interval +
+    max(2 * health_timeout, sentinel_timeout)` (`4s` at default multi-site
+    `1s`/`500ms` Cluster or Standalone timings).
+  - Replication reading freshness: `max_reading_age_ms = 3 * probe_interval + 2
+    * health_timeout` (`4s` at defaults).
+  - Target admission evidence and recommendation `valid_for`:
+    `max_evidence_age_ms = probe_interval + health_timeout +
+    evaluation_interval` (`2.5s` at defaults).
+
+### Built-in policy rules and site-state truth table
+
+Every `spec.switchover.policy.evaluationInterval` (default `1s`), `zixy`
+evaluates 10 built-in rules combining active probes, replication readings, and
+passive data-plane sliding windows (`shortWindow: 10s`, `longWindow: 60s`,
+`slowThreshold: 64ms`). Each rule transitions across five numeric states
+exported in `zixy_policy_rule_state`: `0` (`inactive`), `1` (`pending`), `2`
+(`firing`), `3` (`resolving`, still treated as active), and `4` (`unknown`).
+
+| Rule | Signal / Unit | `op` | `enter` | `exit` | `for` | `clearFor` | `minSamples` | Missing policy (`missingAfter`) |
+| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | --- |
+| `site_down` | Consecutive failed rounds (`rounds`) | `>=` | `3` | `0` | `0s` | `0s` | — | `unknown` immediately |
+| `site_partial` | Not failed but `!routing_ready` (`bool`) | `==` | `1` | `1` | `30s` | `0s` | — | `unknown` immediately |
+| `peer_sees_site_down` | Matched peer corroboration (`bool`) | `==` | `1` | `1` | `0s` | `0s` | — | `unknown` immediately |
+| `not_recovered` | `recovery_state != ready` or provisional (`bool`) | `==` | `0` | `0` | `0s` | `0s` | — | `unknown` immediately |
+| `site_dial_failing` | Passive backend dial failure ratio | `>=` | `0.5` | `0.1` | `3s` | `0s` | `20` | `hold` (`60s`) |
+| `fault_ratio_high` | Passive backend fault ratio | `>` | `0.05` | `0.01` | `10s` | `0s` | `100` | `hold` (`60s`) |
+| `slow_requests_high` | Passive requests exceeding `slowThreshold` (`64ms`) | `>` | `0.01` | `0.002` | `30s` | `0s` | `1000` | `hold` (`60s`) |
+| `replication_lag_high` | Cross-site lag (`bytes`) | `>` | `64 MiB` | `8 MiB` | `10s` | `0s` | — | `unknown` immediately |
+| `replication_stalled` | Link progress stall duration (`ms`) | `>=` | `20s` | `5s` | `0s` | `0s` | — | `unknown` immediately |
+| `apply_errors_increased` | New `apply_errors_dropped` (`bool`) | `==` | `1` | `1` | `0s` | `300s` | — | `unknown` immediately (latches `integrity_alarm`) |
+
+`zixy` derives each site's state (`zixy_site_health`) from the first matching
+row of its 7-row truth table:
+
+1. `!fresh` or `site_down == unknown` → `unknown` (`stale_observation`)
+2. `site_down` active AND (`peer_sees_site_down` active OR
+   `!requirePeerCorroboration`) → `down` (`none`)
+3. `site_down` active AND `peer_sees_site_down == unknown` → `suspect`
+   (`no_peer_corroboration`)
+4. `site_down` active AND `peer_sees_site_down` inactive → `suspect`
+   (`peer_sees_replicating`)
+5. `!routing_ready` → `partial` (`routing_not_ready`)
+6. `fault_ratio_high` or `slow_requests_high` active → `degraded`
+   (`fault_ratio_high` / `slow_requests_high`)
+7. Otherwise → `up` (`none`)
+
+### What active probes detect vs gray-failure boundaries
+
+Automatic failover is intentionally triggered **only** by corroborated `down`
+observations (`site_down` + `peer_sees_site_down`), never by gray performance
+degradation or backend application errors. Operators should plan monitoring
+around these exact boundaries:
+
+| Failure mode | Probe / signal behavior | Resulting site state | Triggers auto-failover? | Operator action |
+| --- | --- | --- | :---: | --- |
+| Complete site loss, power loss, or majority primary crash | Active `PING`/`INFO` fail (`>= 3` rounds past `siteDownPrimaryFraction`) and peers confirm same shards down | `down` | Yes (when `effectiveMode: Auto` and gates pass) | Audit departed site; prepare failback once healthy. |
+| Partial Cluster outage above fraction (for example `2/3` or `4/6` shards dead) | Matched per-shard local + peer corroboration exceeds `siteDownPrimaryFraction` (`0.5`) | `down` | Yes (when `effectiveMode: Auto` and gates pass) | Verify failed shards before failback. |
+| Single-shard outage below fraction (for example `1/3` or `2/6` shards dead) | `routing_ready` becomes `false`; fraction `<= 0.5` does not trip `site_down` | `partial` (`routing_not_ready`) | No | Alert on `zixy_site_health{state="partial"}`; repair shard or run manual `Failover`. |
+| Backend `-OOM`, `MISCONF` (RDB/AOF error), or `-READONLY` errors | `PING` and `INFO` still succeed; Redis® Serialization Protocol (RESP) error replies stream through to clients | `up` (or `degraded` if proxy-counted faults rise) | No | Monitor backend Redis server metrics and alerts directly; fix memory/disk or run manual `Switchover`. |
+| Slow backend commands, CPU saturation, or elevated RTT | `PING`/`INFO` still complete within `health.timeout`; passive `slow_requests_high` fires | `degraded` (`slow_requests_high`) | No | Investigate slow commands / backend saturation; run planned `Switchover` if sustained. |
+| Replication lag spike or stalled link while owner is reachable | `replication_lag_high` (`> 64 MiB`) or `replication_stalled` (`>= 20s`) fires | Owner stays `up`; owner-to-target lag/stall blocks planned switchover and failback (not emergency failover target admission; non-owner pair replication affects target admission only in 3+ site groups) | No | Respond to `ZixyReplicationLagHigh` / `ZixyReplicationStalled` to protect recovery point objective (RPO). |
+| Replication apply drops (`apply_errors_dropped` rises) | `apply_errors_increased` fires and latches `integrityAlarm` persistently in `status.sites[]` | Blocks switches to affected site | No (blocks target) | Respond to `ZixySiteIntegrityAlarm`, reconcile data, run `ClearIntegrityAlarm`. |
+| Direct client writes bypassing `ZixyGateway` | Carry no `zixy:<gateway_uid>` client name; invisible to `UnknownWriter` | Unchanged | No | Restrict backend network access exclusively to gateway Pods and replication peers. |
+
+## Matched per-shard peer corroboration
+
+When `spec.switchover.policy.requirePeerCorroboration` is `true` (the default),
+a Pod refuses to classify an unreachable owner as `down` unless healthy peer
+sites corroborate the outage through `INFO activeredis`.
+
+### Exact fraction math (`exceedsFraction`)
+
+Both local primary failure detection and peer corroboration evaluate shard
+counts through `signals.exceedsFraction(down_count, total, fraction)`:
+
+- When `fraction < 1.0`: triggers strictly when `down_count / total > fraction`
+  (evaluated with floating-point boundary safety).
+- When `fraction == 1.0`: triggers only when `down_count == total` (100% of
+  slot-holding primaries down).
+- When `total == 0`: always `false` (fail-closed).
+
+At the default `siteDownPrimaryFraction: "0.5"`:
+
+| Cluster size (`total`) | Unreachable / corroborated shards (`down_count`) | `exceedsFraction(down, total, 0.5)` | Outcome |
+| :---: | :---: | :---: | --- |
+| `1` (Standalone / Sentinel) | `1 / 1` | `true` | `down` (if peer-corroborated) |
+| `2` | `1 / 2` | `false` | `partial` (stays on owner) |
+| `2` | `2 / 2` | `true` | `down` (if peer-corroborated) |
+| `3` | `1 / 3` | `false` | `partial` |
+| `3` | `2 / 3` | `true` | `down` (if same 2 shards corroborated) |
+| `6` | `3 / 6` | `false` | `partial` |
+| `6` | `4 / 6` | `true` | `down` (if same 4 shards corroborated) |
+
+### 1-to-1 `shard_id` matching and 3+ site `.alive` veto
+
+Earlier count-only corroboration could either deadlock genuine partial-shard
+Cluster outages or accept mismatched shard failures between local and peer
+views. `zixy` resolves both with exact per-shard correlation:
+
+1. **Deterministic primary ordering**: `InstanceMonitor` sorts slot-holding
+   primaries in the exact `(host, port)` order used by
+   `Coordinator.replicationPrimaries` and publishes `unreachable_mask: u32`
+   plus `unreachable_mask_valid: bool` through a seqlock-protected `RoundCell`.
+   Bit `k` therefore maps 1-to-1 to `policy.Site.primaries[k].shard_id`.
+2. **Per-shard peer consensus**: For each `shard_id`, `corroboratedPeerSeesDown`
+   aggregates all peer sites' readings:
+   - `.alive` if **any** peer reports the shard's link as `.alive`;
+   - `.down` if **at least one** peer reports `.down` and **no** peer reports
+     `.alive`;
+   - `.unknown` otherwise (stale, unread, or `trust_idle_stall == false`).
+3. **3+ site `.alive` veto**: In topologies with 3 or more sites, any peer
+   site observing `down == 0` and `alive > 0` for the owner returns `.alive`
+   (for example `{alive, unknown, unknown}` stays `.alive`, not `.unknown`) and
+   vetoes `peer_sees_site_down`, preventing failover while any peer still sees
+   the owner replicating.
+4. **Matched intersection with fail-closed bounds**: During a partial local
+   outage (`0 < unreachable_primaries < primaries`), a shard counts as
+   corroborated down **if and only if** it is locally unreachable **and** peer
+   consensus for that exact `shard_id` is `.down`. Locally reachable shards and
+   peer-alive shards are excluded, and cold-start unread shards apply
+   fail-closed pigeonhole bounds before evaluating `exceedsFraction`.
+
+This yields three distinct outcomes:
+
+- **Single-side gateway partition**: Local sees `{S0, S1, S2}` down while peer
+  sees `{S0, S1, S2}` alive → `0/3` corroborated → `suspect
+  (peer_sees_replicating)`, failover blocked.
+- **Mismatched partial outage**: Local sees `{S0, S1}` down while peer sees
+  `{S1, S2}` down → intersection is only `{S1}` (`1/3 <= 0.5`) → `suspect
+  (peer_sees_replicating)`, failover blocked.
+- **Matched partial-shard outage**: Local sees `{S0, S1}` down and peer sees
+  `{S0, S1}` down (with no other peer vetoing `.alive`) → intersection `{S0,
+  S1}` = `2/3 > 0.5` → `down`, failover unblocked.
+
+## Multi-Pod quorum, HA scheduling prerequisites, and bounded escape hatch
+
+### Active membership and strict vote qualification
+
+On every `Serving` tick (`2s`), `zixy-operator` polls all active gateway Pods
+deduplicated by Pod UID. Pods that are still `Pending` and have never started their `gateway` container
+(`podNeverStarted` — including `Unschedulable`, `PodInitializing`, or
+`ImagePullBackOff` Pods even if they already hold a `PodIP` or a running
+`metrics-proxy` sidecar) are excluded from the active quorum set so a stuck
+surge or scale-up Pod cannot stall failover voting.
+
+A Pod's vote counts toward automatic failover to target `to` only when every
+check passes:
+
+- `GET /recommendations` is fresh using the Pod's own monotonic clock (`now_ms
+  < evaluated_at + valid_for`, immune to inter-node clock skew).
+- `generation`, `policy_version`, `policy_hash`, and `from` match
+  `status.switchover`.
+- `action == "failover"`, `to` is an `Active` non-owner site with `maintenance:
+  false`, and neither any reachable Pod nor persisted `status.sites[]` holds a
+  latched `integrityAlarm` on `to`.
+- When the Pod's `GET /policy` report is present and classifies the current
+  owner, that state is strictly `"down"` (not `"suspect"`, `"degraded"`,
+  `"partial"`, `"up"`, or `"unknown"`).
+- `blocked_by` contains zero failover blockers (only the five failback-only
+  tokens—`outside_window`, `failback_backoff`, `failback_probation`,
+  `failback_daily_cap`, `stable_period`—are ignored; every other token,
+  including unknown future tokens, fails closed).
+
+Consensus requires a **strict majority** (`>= floor(N / 2) + 1`) agreeing on
+the same target, held continuously on the operator's own clock for
+`spec.switchover.auto.quorumHold` (default `2s`), outside `auto.minDwell`
+(default `5m` since `lastSwitchFinishedAt`) and within
+`auto.maxSwitchesPerHour` (default `3` in a rolling 1-hour window).
+
+### Switchover-mode HA scheduling prerequisites
+
+A 2-replica gateway loses strict majority (`2/2` required) if a single
+Kubernetes node fails. To preserve quorum through single-node outages and
+rolling updates, orchestrated multi-site gateways (`spec.sites` with
+`orchestration: Operator`, the default) enforce two HA scheduling guarantees:
+
+- **Minimum 3 replicas (CRD CEL rule)**: `ZixyGatewaySpec` Common Expression
+  Language (CEL) validation enforces `spec.replicas >= 3` whenever `spec.sites`
+  is set and `orchestration` is omitted or `Operator`. Single-backend gateways
+  and `orchestration: None` gateways keep `replicas >= 1` (default `2`).
+- **Default hard hostname anti-affinity and surge-free rolling updates**: When
+  `spec.affinity` is unset on an orchestrated multi-site gateway,
+  `zixy-operator` injects a hard
+  `RequiredDuringSchedulingIgnoredDuringExecution` `PodAntiAffinity` rule on
+  `kubernetes.io/hostname` (single-backend and `orchestration: None` keep soft
+  `PreferredDuringSchedulingIgnoredDuringExecution`). Losing any single worker
+  node can therefore lose at most 1 gateway Pod, preserving at least a `2/3`
+  strict majority for quorum decisions and failover finalization. Whenever hard
+  pod anti-affinity is active, `zixy-operator` automatically sets the
+  Deployment rolling-update strategy to `MaxUnavailable: 1, MaxSurge: 0`
+  (instead of `MaxUnavailable: 0, MaxSurge: 1`, matching the PodDisruptionBudget
+  (PDB) `maxUnavailable: 1`), so a 3-node cluster can roll one Pod at a time
+  without deadlocking for a 4th surge node while keeping at least `replicas - 1`
+  (`>= 2`, strict majority) Pods ready throughout the rollout. (Cluster
+  capacity must provide at least 3 schedulable worker nodes unless you supply a
+  custom `spec.affinity`.)
+
+### Bounded `Committing` and `Aborted` escape hatch
+
+Normally, `zixy-operator` waits for 100% of active Pods to acknowledge a
+decided `Committing` or `Aborted` transition before returning to `Serving`. If
+a gateway Pod's node disappears during a switch—and Kubernetes keeps that Pod
+object alive past `maxPrepare`—waiting forever would deadlock the controller
+and block subsequent switches.
+
+`zixy-operator` provides a bounded escape hatch for `Committing` and `Aborted`
+decisions without introducing split-brain:
+
+| Property | Exact runtime rule |
+| --- | --- |
+| Normal path | Always waits for 100% acknowledgement whenever all active Pods are reachable. |
+| Disabled during recovery | Completely disabled while `confirmingOwner` (`AcceptOwner` from `Unconfirmed`) or `lossUnaccepted` is active. |
+| Sustained unreachability gate | Elapsed time past `decidedAt` exceeds `spec.switchover.timeouts.maxPrepare` (default `30s`) **and** every remaining unacknowledged Pod is persistently unreachable across **`>= 2` consecutive reconcile turns** (`UnreachableDecidedGen`, `UnreachableDecidedStreak`). |
+| Minimum confirmed quorum | `OpCommit` (planned) and `OpAbort`: `acked >= 1` (all reachable Pods confirmed; CAS already fixed the decision). `OpFailover`: **strict majority** `acked >= floor(N / 2) + 1` (preserving majority confirmation on a 3+ replica deployment even with 1 lost node). |
+| Finalization side effects | Transitions back to `Serving`, emits Warning event `CommitFinalizedWithUnreachablePods` or `AbortFinalizedWithUnreachablePods`, persists the missing Pod names in `status.switchover.lastSwitch.unacknowledgedPods` (and `history[].unacknowledgedPods`), sets Condition `SwitchUnacknowledged=True`, updates gauge `zixy_operator_switch_unacknowledged_pods`, and triggers critical alert `ZixySwitchUnacknowledgedPods` (`for: 0s`). |
+| Late-returning Pod handling | When a listed Pod becomes reachable again, `reconcileUnacknowledgedPods` and `sendSync` deliver the decided command (sending `LastGateCheck` in a late `OpCommit` request so the Pod returns `postCommitCheck`, or collecting `last_failover_ack` on a late `OpFailover`) and clear the Pod from `unacknowledgedPods` **in the same CRD status write** that persists `lateAcknowledgements` (`recordedAt`, `accepted`)—safe across HTTP 409 conflicts and operator restarts. If a Pod that missed a `Failover` crashed, restarted, or was deleted (losing its pre-failover `oldOwnerRequests` count and returning without `last_failover_ack`), it **stays** in `unacknowledgedPods` until an operator explicitly runs `AcceptOwner` (which also closes the open failover episode and clears latches). |
+
+## Planned switchover vs emergency failover state machines and mid-switch rules
+
+![Switchover state machine, Rule 2 mid-switch owner-down handling, and bounded Committing/Aborted escape hatch showing planned Preparing/Gated/Committing transitions, Aborted rollback, emergency Failover preemption, Unconfirmed recovery, and unacknowledgedPods tracking](../../assets/switchover-state-machine-and-escape-hatch.svg)
+
+### Planned lossless path (`Switchover`, `Failback`, `SiteRemoval`)
+
+1. **Read-only `precheck`**: The alphabetically first active Pod verifies
+   streaming replication and catch-up within `timeouts.gate` (`2s`) with zero
+   write interruption. Failure refuses the operation (`PrecheckFailed`) without
+   consuming a generation.
+2. **`Preparing` (`preparing` → `drained`)**: `zixy-operator` pins 100% of
+   active Pods by `(pod, uid, bootID)` and sends `prepare`. Each Pod holds new
+   writes (`timeouts.hold`, default `10s`; `holdLimits` defaults to `4096`
+   clients and `64Mi` per worker), drains in-flight commands (`timeouts.drain`,
+   default `5s`), unblocks blocking commands (`CLIENT UNBLOCK`), and clears
+   stranded backend connections (`CLIENT LIST`/`KILL ID` with connection-age
+   reuse protection and an `own_sweep` backstop).
+   - **Point of No Return (`drained`)**: Once a Pod transitions from
+     `preparing` to `drained`, it **never** auto-reverts to the old owner on
+     deadline expiry; if its prepare deadline elapses without `commit` or
+     `abort`, it holds traffic and sets `stuck = true` (`ZixyGatewaySwitchStuck`).
+3. **`Gated` (`quiescing` → `quiesced`)**: After the convergence gate passes
+   (polled at `gatePollInterval: 100ms` up to `timeouts.gate: 2s`), `zixy`
+   holds reads as well, waits up to `timeouts.readBarrier` (`2s`, disconnecting
+   clients still waiting via `zixy_switch_read_barrier_closed_total`), verifies
+   slot layout digest, zero migrating slots, and `(run_id, master_replid)`
+   continuity, and persists `status.switchover.watermark`.
+4. **`Committing` → `Serving` + `postCommitCheck`**: `zixy-operator` persists
+   `Committing` via CAS, delivers `commit` (`OpCommit`) across all active
+   Pods, transitions `status.switchover` to `Serving`, and then updates
+   `<name>-startup-intent`. An asynchronous `postCommitCheck` re-reads target
+   shard identities (`Match`, `Mismatch`, or `Unreadable`) without rolling back
+   routing.
+
+### Emergency `Failover` path and TCP orphan-retransmit fencing
+
+`Failover` switches immediately without write hold, drain, or convergence gate,
+preempting any uncommitted planned attempt and opening `status.switchover.episode`.
+Because active backend connections are torn down mid-flight, `zixy` applies
+three data-plane connection fences to stop pre-failover writes from arriving at
+the old owner after a network partition heals:
+
+- **Abortive socket close (`SO_LINGER{1, 0}`)**: `socket.closeFdAbort(fd)` sets
+  `SO_LINGER{l_onoff=1, l_linger=0}` before `close(2)` on all non-clean
+  (`fenced`, `timeout`, `broken`) backend closes **and** any close carrying
+  in-flight replies (`orderLen != 0`) or unsent output bytes (including worker
+  shutdown and departing-node teardown). This discards the local Linux kernel
+  TCP send buffer immediately and emits a best-effort `RST`, eliminating
+  `FIN_WAIT_1` orphan sockets that would otherwise retransmit for 60–150+
+  seconds after partition recovery.
+- **Linux `TCP_USER_TIMEOUT` (`15s` default) & Keepalive (`30s` idle)**: Backend
+  data-plane sockets set `TCP_USER_TIMEOUT` (`timeouts.tcp_user_timeout: 15000`,
+  aligned with `backend_reply_timeout: 15000`), and both frontend and backend
+  data-plane sockets enable per-socket TCP keepalive with a `30s` idle time
+  (`timeouts.tcp_keepalive: 30000`) to stay safely below common 60s–240s
+  NodePort, cloud L4 load-balancer, NAT, and cross-DC firewall idle timeouts
+  without requiring pod sysctls. If `zixy` is terminated by `SIGKILL` or an
+  out-of-memory kill before calling `closeFdAbort`, the Linux kernel aborts the
+  connection and drops unacknowledged send bytes after ~`15s` instead of
+  retransmitting indefinitely. Because Linux `TCP_USER_TIMEOUT` also supersedes
+  `TCP_KEEPCNT` once a keepalive probe goes unacknowledged after `tcp_keepalive`
+  (`30s`) idle time (and applies to zero-window stalls), `zixy` compresses
+  `TCP_KEEPINTVL` on Linux backend sockets to
+  `min(max(1s, idle/3), max(1s, tcp_user_timeout/3))` (`5s` at defaults) so all
+  3 keepalive probes still fire (`30s / 35s / 40s`) before `TCP_USER_TIMEOUT`
+  expires (`45s`) instead of dropping a healthy idle connection on a single lost
+  packet.
+- **Immediate per-node `PendingLost` backoff reset**: When a previously
+  unreachable site node becomes reachable again, `Coordinator` resets its
+  `PendingLost` retry backoff (otherwise capped at `30s`) to `0` so
+  `driveConfirm` immediately sweeps residual gateway connections on the old
+  owner.
+
+<Directive type="warning" title="Residual non-draining failover boundaries">
+  Proxy-side TCP fencing (`SO_LINGER{1, 0}` and `TCP_USER_TIMEOUT`) eliminates
+  local send-queue orphan retransmits during symmetric partitions, but it cannot
+  retract write bytes that were already TCP-acknowledged into the old owner's
+  kernel receive buffer (for example during an asymmetric return-path blackhole,
+  a backend `BGSAVE` stall, or intermediate L4 load-balancer buffering). Under
+  active-redis execution-time last-write-wins (LWW) without server-side epoch
+  fencing, that residual window remains inherent to non-draining `Failover`.
+  Separately, during failover under high latency and load, occasional client
+  requests can receive no reply. Configure client timeouts, automatic
+  reconnect, and idempotent retries after `outcome unknown` or timeout.
+</Directive>
+
+### Mid-switch owner-down rules (Rule 2 manual protection)
+
+When a majority of active Pods report the current owner `down` while a planned
+switch is in `Preparing` or `Gated`, `zixy-operator` applies three strict
+priority rules:
+
+1. **Finish an already-quiesced `Gated` switch losslessly**: In `Gated`, if
+   every pinned participant is already `quiesced` and the final gate verdict is
+   `"passed"`, `stepGated` commits losslessly (`Committing`) **before** Rule 2
+   evaluates—preventing a late owner drop from aborting a switch that already
+   converged.
+2. **Never auto-escalate a manual planned switch**: If `attempt.Trigger ==
+   Manual` (a user-submitted `Switchover` or `Failback`), `zixy-operator`
+   **aborts cleanly** (`OpAbort`, returning to `Serving` and marking the
+   operation `Aborted` / `AttemptAborted`) instead of converting a lossless
+   manual request into a lossy `Failover`.
+   - **Behavior immediately afterward**:
+     - With `effectiveMode: Manual` (or `spec.switchover.suspend: true`):
+       traffic stays halted against the failed owner until an operator submits
+       an explicit `Failover`; `ZixyFailoverConditionMet` fires so the on-call
+       engineer is alerted.
+     - With `effectiveMode: Auto` and `suspend: false`: once the aborted
+       attempt returns to `Serving`, the normal `Serving` quorum pipeline
+       evaluates full failover gates and triggers automatic failover after
+       `quorumHold` (`2s`) if the owner stays down (only *committed* switches—
+       planned commits and failovers, never aborts—update
+       `lastSwitchFinishedAt` for `minDwell`, so an aborted manual switch does
+       not reset `minDwell`, and manual operations never consume
+       `maxSwitchesPerHour`; `failback.mode` applies only once a failover
+       episode opens).
+3. **Gate-checked escalation for automatic / `SiteRemoval` planned switches**:
+   If `attempt.Trigger` is `Auto` or `SiteRemoval` and `effectiveMode == Auto`,
+   `checkRule2EscalationTarget` validates the target before escalating: target
+   is in use, `maintenance: false`, zero ANY-pod or persisted `integrityAlarm`,
+   and a strict majority of Pods carrying fresh `PolicyVersion` + `PolicyHash`
+   reports observe the target `up` with all 5 admission items (`probe`,
+   `recovery`, `capability`, `replication`, `integrity`) equal to `"met"`. If
+   every gate passes, the operator escalates (`EscalatedToFailover`);
+   otherwise it aborts safely and emits `FailoverEscalationBlocked`.
+
+## Automatic failback policy and circuit breakers
+
+Automatic failback (`spec.switchover.failback.mode`) defaults to **`Manual`**.
+When an episode is open (`status.switchover.episode`), enabling `failback.mode:
+Auto` requires every precondition and circuit breaker below to pass:
+
+| Gate layer | Requirement / Default | Failure or latch behavior |
+| --- | --- | --- |
+| Architecture & mode | `ActiveActive`, `--enable-auto-failover=true`, `effectiveMode: Auto`, `suspend: false` | Blocked (`effective_mode_manual`, `suspended`). |
+| Operator HA | `zixy-operator` Deployment running **`>= 2` replicas** | Blocked (`operator_replicas_lt_2`); manual `Failback` still works. |
+| Backend capability | Strict majority of active Pods report `auto_failback_supported: true` (active-redis reverse-sync capability fields) | Blocked (`auto_failback_unsupported`); reverse-sync skipped for manual `FailbackReady`. |
+| Forward replication & lag | Fresh `PolicyVersion` + `PolicyHash` + `Observer.Fresh` majority sees candidate `up`, `routingReady: true`, 5/5 admission `met`, `partial_sync` streaming (rejects `full_sync`), within `failback.maxLagBytes` (when set), and zero ANY-pod or persisted `integrityAlarm` on **both** candidate and owner | Blocked (`replication_full_sync`, `replication_lag_high`, `integrity_alarm`, `owner_integrity_alarm`, etc.). |
+| One-shot reverse-sync check (§4.8.3) | After candidate reports `recovery_ready=true`, operator baselines per-shard offsets and verifies current owner completes reverse re-handshake (`session_id`/`upstream_run_id`), consumes `offset >= target_head` under unchanged `(run_id, master_replid)` on both sides, with zero increase in per-link `apply_errors_dropped` | Identity change resamples baseline and resets `stableSince` (`reverse_sync_resampled`). Any drop increase latches `reverse_sync_apply_dropped` (requires manual reconciliation). |
+| Stability, dwell, window, quorum | Continuous `stablePeriod` (`10m`), past `auto.minDwell` (`5m`), inside `failback.window` (optional daily `[start, end)` IANA timezone), within `auto.maxSwitchesPerHour` (`3`), held across `auto.quorumHold` (`2s`) | Blocked (`stable_period`, `min_dwell`, `outside_window`, `budget_exhausted`). |
+| Probation (`1h`) | `failback.probation` (default `1h`) starts after an automatic failback commits (`probationBySite`), surviving episode closure | Blocks repeat auto-failback (`failback_probation`). If the returned site goes `down` across a majority during probation, emits `FailbackProbationViolation` and **permanently latches** the site in `autoDisabledSites` (`site_auto_failback_disabled`). |
+| Daily cap (`2`) | `failback.maxPerSitePerDay` (default `2` in rolling 24 hours) | Blocked (`failback_daily_cap`). |
+| Abort backoff & 3-abort circuit breaker | Precheck failures or attempt aborts back off `1m` (1st), `2m` (2nd); yielding to `suspend`, manual preemption, or target removal does not count | **3rd consecutive abort** permanently latches `autoDisabledReason: max_consecutive_aborts` (`AutoFailbackDisabled`). All latches (`autoDisabledSites`, `max_consecutive_aborts`, `status_lost`) clear only via `AcceptOwner`. |
+
+## Alerts, persistent `IntegrityAlarm` latch, and human-in-the-loop runbook
+
+### Persistent monotonic `IntegrityAlarm` latch
+
+When `zixy` observes new `apply_errors_dropped` on a site, it fires
+`apply_errors_increased` and latches `integrity_alarm: true`.
+
+- **Monotonic persistence under `orchestration: Operator`**: `zixy-operator`
+  latches `status.sites[].integrityAlarm: true` in the `ZixyGateway` status
+  record. Once set, the latch **survives Pod crashes, Pod restarts, and rolling
+  updates** and blocks automatic failover, Rule 2 escalation, automatic
+  failback, and non-forced manual switches (`Switchover`, `Failover`,
+  `Failback`) targeting that site—as well as automatic failback when latched on
+  the current owner.
+- **Clearing only via `ClearIntegrityAlarm`**: The latch clears only after a
+  `ClearIntegrityAlarm` `ZixyGatewayOperation` succeeds across every active
+  Pod. Upon accepting `clear_integrity_alarm`, `zixy` resets `next_render_ms =
+  0` and flushes `/policy` immediately before replying; `zixy-operator` also
+  maintains a per-Pod `AlarmClearPending` grace window (`500ms`, seeded from
+  recent `History` on operator restart) so no stale cached `true` sample can
+  re-latch the alarm.
+- **`orchestration: None` exception**: Because `ClearIntegrityAlarm` is refused
+  under `orchestration: None`, `status.sites[].integrityAlarm` reflects live
+  Pod observations rather than latching permanently.
+
+### Alert-to-action runbook (`PrometheusRule/zixy-switchover`)
+
+`zixy-operator` ships **25 alert rules** across `zixy-operator.switchover` (13
+rules), `zixy-gateway.switchover` (8 rules), and `zixy-gateway.tls` (4 rules).
+Crucially, `ZixyFailoverConditionMet` evaluates corroborated failover readiness
+**independently of execution-time guards** (`suspend: true`, `minDwell`, and
+`budget_exhausted`), so on-call engineers still receive immediate alerts if an
+outage occurs while automation is paused or throttled.
+
+| Alert | Severity (`for`) | Trigger condition | Immediate operator action |
+| --- | :---: | --- | --- |
+| `ZixySiteIntegrityAlarm` | `critical` (`0s`) | `zixy_operator_site_integrity_alarm == 1` | Do not switch to the site unverified. Inspect apply drops, compare and reconcile data against peers, then submit `ClearIntegrityAlarm` with a non-empty `reason`. |
+| `ZixySwitchUnacknowledgedPods` | `critical` (`0s`) | `zixy_operator_switch_unacknowledged_pods > 0` | A `Committing` or `Aborted` decision finalized via the escape hatch with unreachable Pods. Inspect `status.switchover.lastSwitch.unacknowledgedPods`; verify node fencing, wait for returning Pods to report late acks, or submit `AcceptOwner` after auditing restarted failover Pods. |
+| `ZixyLateFailoverAcknowledgement` | `critical` (`0s`) | `zixy_operator_late_failover_acknowledgements > 0` | A Pod missed the initial failover wave and served requests to the old owner (`oldOwnerRequests > 0`). Inspect `lateAcknowledgements` across `lastSwitch` and `history`, audit cross-site data divergence, then submit `AcceptOwner` to mark the ack accepted. |
+| `ZixyReplicationLagHigh` | `warning` (`1m`) | `zixy_policy_rule_state{rule="replication_lag_high"} == 2` | Inter-site lag exceeded `64 MiB` (`zixy_convergence_lag_bytes`). Check WAN bandwidth and target primary load to protect RPO and failback readiness. |
+| `ZixyReplicationStalled` | `critical` (`30s`) | `zixy_policy_rule_state{rule="replication_stalled"} == 2` | Cross-site replication progress stalled for `>= 20s` (`zixy_site_link_stalled_seconds`). Inspect active-redis links immediately before an outage forces data loss. |
+| `ZixyFailoverConditionMet` | `warning` (`15s`) | `zixy_operator_failover_condition_met == 1` | Strict majority of active Pods confirmed owner `down` with safety gates met (fires even under `Manual`, `suspend: true`, `minDwell`, or `budget_exhausted`). Verify owner outage and submit manual `Failover` if automation is paused or manual. |
+| `ZixySwitchStuck` / `ZixyGatewaySwitchStuck` | `critical` (`15s`) | `zixy_operator_switch_stuck == 1` / `zixy_switch_stuck == 1` | Switch exceeded `maxPrepare` (`30s`) or a Pod passed `drained` without decision. Inspect `SwitchStuck` reason (`OwnerUnconfirmed`, `Unacknowledged`, `Undecided`) and Pod connectivity on port `9736`. |
+| `ZixySwitchOwnerUnconfirmed` | `critical` (`15s`) | `zixy_operator_switch_unconfirmed == 1` | Decision record lost or contradicted (`phase: Unconfirmed`). Verify authoritative site data and submit `AcceptOwner`. |
+| `ZixySwitchUnknownWriterDetected` | `critical` (`0s`) | `zixy_operator_unknown_writers > 0` | Orphaned `zixy:<gateway_uid>` connections seen on a non-owner site for 2 consecutive checks. Terminate or fence the rogue container/IP and compare site data. |
+| `ZixyOwnerSiteDown` | `critical` (`15s`) | Owner `zixy_site_health{state="down"} == 1` | Pod confirmed owner down with peer corroboration. Check quorum alignment (`ZixySwitchoverRecommendationsDiverge`) and failover status. |
+| `ZixyOwnerSiteSuspect` | `warning` (`30s`) | Owner `zixy_site_health{state="suspect"} == 1` | Gateway cannot reach owner, but peers still see replication (`peer_sees_replicating`) or lack evidence (`no_peer_corroboration`). Automatic failover stays blocked; inspect gateway-to-owner network path and peer health. |
+| `ZixyAutoModeDegraded` | `warning` (`1m`) | `zixy_operator_auto_degraded_info == 1` | `spec.switchover.mode: Auto` downgraded to `effectiveMode: Manual`. Inspect `status.switchover.effectiveModeReason`. |
+| `ZixyAutoFailbackDisabled` | `warning` (`30s`) | `zixy_operator_auto_failback_disabled == 1` | Automatic failback latched off (`max_consecutive_aborts`, probation violation, or `status_lost`). Resolve root cause, run manual `Failback` if returning, then clear the latch with `AcceptOwner`. |
+
+### Critical incident freeze rule: always use `suspend: true`
+
+<Directive type="warning" title="Freeze automation with suspend: true — never flip mode: Manual during an incident">
+  During a live outage or suspicious flap, **always** freeze automation by
+  patching `spec.switchover.suspend: true`:
+
+  ```bash
+  kubectl -n <namespace> patch zixygateway <name> \
+    --type=merge -p '{"spec":{"switchover":{"suspend":true}}}'
+  ```
+
+  `suspend: true` takes effect immediately via `acceptedspec.Overlay` (even if
+  another field in `spec` is invalid), triggers **zero Pod restarts**, aborts
+  any uncommitted (`Preparing` or `Gated`) automatic or `SiteRemoval` attempt,
+  and still allows `ZixyFailoverConditionMet` to alert on-call engineers and
+  manual `ZixyGatewayOperation` requests to run.
+
+  **Never flip `spec.switchover.mode` from `Auto` to `Manual` during an
+  incident.** Changing `switch_mode` re-renders `<name>-config` and triggers a
+  Deployment rolling restart of gateway Pods, severing active client
+  connections because `zixy` does not drain in-flight requests on `SIGTERM`.
+</Directive>
+
+## Production failure and edge-case behavior matrix
+
+| Scenario | Control-plane and data-plane behavior | Operator action |
+| --- | --- | --- |
+| Transient flap or brief network blip | `site_down` requires 3 consecutive failed rounds (~3–3.5s) and `quorumHold` requires `2s` of continuous majority consensus. Recovery before `quorumHold` completes clears `pendingQuorum` with zero switches and zero generation consumed. | None required; inspect probe RTT and WAN packet loss if recurring. |
+| Single-shard outage (`1/3` or `2/6` shards down) | `routing_ready` becomes `false`, site enters `partial`, but `exceedsFraction(0.5)` is `false`. No automatic failover runs. | Respond to `zixy_site_health{state="partial"}`; recover failed shard or submit manual `Failover`. |
+| Matched partial-shard outage (`2/3` or `4/6` shards down) | Local `unreachable_mask` and peer `INFO activeredis` match the same `shard_id` set above `0.5` with zero peer `.alive` veto → `down` → triggers automatic failover (when `Auto`) or `ZixyFailoverConditionMet`. | Audit failed shards and replication state before failback. |
+| Mismatched partial shards (`{S0,S1}` local vs `{S1,S2}` peer) | Only `{S1}` (`1/3 <= 0.5`) matches → stays `suspect (peer_sees_replicating)`. Automatic failover stays blocked. | Investigate asymmetric network partition affecting both gateway and replication mesh. |
+| Single-side gateway-to-owner partition (or gateway TLS/auth failure) | Peer sites still see live owner replication → owner becomes `suspect (peer_sees_replicating)`. `ZixyOwnerSiteSuspect` fires; automatic failover stays blocked to prevent split-brain. | Fix gateway-to-owner network path, NetworkPolicy, or TLS/credentials; do not force failover while owner serves peers. |
+| Single Kubernetes worker node outage (1 of 3 gateway Pods lost) | Hard hostname anti-affinity confines the loss to 1 Pod; remaining `2/3` Pods retain strict majority for both quorum failover and `OpFailover` escape-hatch finalization past `maxPrepare` (`30s`) + `>= 2` turns. `SwitchUnacknowledged=True` and `ZixySwitchUnacknowledgedPods` fire. | Fence/recover the dead node; confirm returning Pod converges or run `AcceptOwner` if the Pod restarted or was deleted during a failover (restarted and deleted failover Pods stay in `unacknowledgedPods` until `AcceptOwner`, which also closes the open failover episode). |
+| Dual-site outage or all peers unreachable | Peers produce no fresh corroborating evidence → owner enters `suspect (no_peer_corroboration)` and target admission fails (`target_not_ready`). Automatic failover stays blocked. | Restore at least one healthy site and verify data before submitting manual `Failover`. |
+| Rolling upgrade, scale-up, or unschedulable `Pending` Pod | Unstarted `Pending` Pods (`podNeverStarted`) are excluded from quorum. Joining or restarting Pods during `Preparing`/`Gated` abort planned switches cleanly back to the old owner. New/restarted Pods boot `.closed` and adopt `generation-floor` / `startup-intent.json`. | Avoid manual planned switches during rollouts; if `SiteRemoval` aborts 3 times, edit `spec` or run manual `Switchover`. |
+| Zombie writer / orphaned container on a failed node | 10-second non-owner audit detects `zixy:<gateway_uid>` connections across 2 consecutive checks → `UnknownWriter=True` (`ZixySwitchUnknownWriterDetected`). Returning failover Pods reporting `oldOwnerRequests > 0` fire `ZixyLateFailoverAcknowledgement`. | Fence/kill the rogue Pod or IP, reconcile site data, wait for 2 clean checks, and submit `AcceptOwner` to acknowledge late failover acks. |
+| Decision-record loss or etcd rollback | Contradiction against Pod `GET /switch` or `startup-intent.json` moves gateway to `phase: Unconfirmed`, halts all commands, disables escape hatch, and latches `status_lost` (`ZixySwitchOwnerUnconfirmed`). | Verify authoritative owner site, submit `AcceptOwner` with current `GEN`, and run a second `AcceptOwner` in `Serving` if `status_lost` stays latched. |
+| `HotStandby` (`peerof`) owner outage | Four-layer block keeps `effectiveMode: Manual` (`hot_standby`); no automatic failover or automatic `SiteRemoval` runs. | Fence failed primary, remove or reverse replication link in `redis-operator`, then submit manual `Failover`. |
+| Replication apply drops (`apply_errors_dropped` increases) | `status.sites[].integrityAlarm` latches persistently across Pod restarts and rollouts (`ZixySiteIntegrityAlarm`), blocking non-forced switches to that site and blocking automatic failback. | Compare and repair site data, then submit `ClearIntegrityAlarm` with a mandatory `reason`. |
+
+## Next steps
+
+- [Multi-site concepts and architectures](./10-concepts-and-architectures.mdx)
+- [Run manual switchover operations](./20-manual-operations.mdx)
+- [Configure automatic switchover and failback](./30-automatic-switchover.mdx)
+- [Manage site topology changes](./40-site-lifecycle.mdx)
+- [Monitor and alert on gateways](../75-monitoring-and-alerts.mdx)
+- [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)

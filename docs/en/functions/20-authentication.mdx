@@ -322,7 +322,10 @@ kubectl -n default create secret generic app-cache-clients \
 The operator detects the data change, updates
 `gateway.middleware.alauda.io/credential-checksum`, leaves
 `gateway.middleware.alauda.io/config-checksum` unchanged, and rolls the
-Deployment (`maxUnavailable: 0`, `maxSurge: 1`). During the rollout, old Pods
+Deployment (`maxUnavailable: 0`, `maxSurge: 1` for single-backend /
+`orchestration: None` gateways, or surge-free `maxUnavailable: 1`,
+`maxSurge: 0` whenever hard pod anti-affinity is active, such as default
+orchestrated multi-site gateways). During the rollout, old Pods
 accept only the old password and new Pods accept only the new password, so
 logins can return `WRONGPASS` until old Pods exit. Terminating Pods also close
 connections after the 5-second `preStop` sleep without draining. Configure
