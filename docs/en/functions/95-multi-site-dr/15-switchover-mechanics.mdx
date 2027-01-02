@@ -413,18 +413,23 @@ the old owner after a network partition heals:
   TCP send buffer immediately and emits a best-effort `RST`, eliminating
   `FIN_WAIT_1` orphan sockets that would otherwise retransmit for 60–150+
   seconds after partition recovery.
-- **Linux `TCP_USER_TIMEOUT` (`15s` default)**: Backend data-plane sockets set
-  `TCP_USER_TIMEOUT` (`timeouts.tcp_user_timeout: 15000`, aligned with
-  `backend_reply_timeout: 15000`). If `zixy` is terminated by `SIGKILL` or an
+- **Linux `TCP_USER_TIMEOUT` (`15s` default) & Keepalive (`30s` idle)**: Backend
+  data-plane sockets set `TCP_USER_TIMEOUT` (`timeouts.tcp_user_timeout: 15000`,
+  aligned with `backend_reply_timeout: 15000`), and both frontend and backend
+  data-plane sockets enable per-socket TCP keepalive with a `30s` idle time
+  (`timeouts.tcp_keepalive: 30000`) to stay safely below common 60s–240s
+  NodePort, cloud L4 load-balancer, NAT, and cross-DC firewall idle timeouts
+  without requiring pod sysctls. If `zixy` is terminated by `SIGKILL` or an
   out-of-memory kill before calling `closeFdAbort`, the Linux kernel aborts the
   connection and drops unacknowledged send bytes after ~`15s` instead of
   retransmitting indefinitely. Because Linux `TCP_USER_TIMEOUT` also supersedes
   `TCP_KEEPCNT` once a keepalive probe goes unacknowledged after `tcp_keepalive`
-  (`300s`) idle time (and applies to zero-window stalls), `zixy` compresses
+  (`30s`) idle time (and applies to zero-window stalls), `zixy` compresses
   `TCP_KEEPINTVL` on Linux backend sockets to
   `min(max(1s, idle/3), max(1s, tcp_user_timeout/3))` (`5s` at defaults) so all
-  3 keepalive probes still fire before `TCP_USER_TIMEOUT` expires instead of
-  dropping a healthy idle connection on a single lost packet.
+  3 keepalive probes still fire (`30s / 35s / 40s`) before `TCP_USER_TIMEOUT`
+  expires (`45s`) instead of dropping a healthy idle connection on a single lost
+  packet.
 - **Immediate per-node `PendingLost` backoff reset**: When a previously
   unreachable site node becomes reachable again, `Coordinator` resets its
   `PendingLost` retry backoff (otherwise capped at `30s`) to `0` so
