@@ -32,10 +32,26 @@ Services Cache E2 versions, see the
 4. Check [Release Notes](./release_notes.mdx) for breaking `v1alpha1` schema or
    default changes, and back up all `ZixyGateway` manifests. Do not export
    Secret values into an unsecured file.
-5. Verify that gateways run at least 2 replicas on Kubernetes 1.30 or newer (or
-   Kubernetes 1.29 with `PodLifecycleSleepAction`). Because `zixy` does not
-   drain in-flight requests on `SIGTERM`, multi-replica rollouts reduce client
-   disruption.
+5. Verify replica counts on Kubernetes 1.30 or newer (or Kubernetes 1.29 with
+   `PodLifecycleSleepAction`): run at least `2` replicas for single-backend and
+   `orchestration: None` gateways, and at least **`3` replicas** across 3+
+   worker nodes for orchestrated multi-site gateways (`spec.sites` with
+   `orchestration: Operator`). Because `zixy` does not drain in-flight requests
+   on `SIGTERM`, multi-replica rollouts reduce client disruption.
+
+<Directive type="warning" title="Scale 2-replica orchestrated multi-site gateways before upgrading">
+The updated `ZixyGateway` CRD enforces `spec.replicas >= 3` via Common
+Expression Language (CEL) validation for orchestrated multi-site gateways. On
+Kubernetes 1.30 (and 1.29 or clusters without CRD validation ratcheting),
+upgrading the CRD while an orchestrated multi-site gateway still has
+`replicas: 2` causes **not only spec edits (such as emergency
+`switchover.suspend: true`) but also the operator's own `status` subresource
+writes to be rejected**—blocking all planned switchovers and automatic failover
+until `spec.replicas` is raised to `>= 3`. Scale every existing orchestrated
+multi-site gateway to at least `3` replicas across 3+ worker nodes **before**
+applying the new CRD (if an upgrade already occurred, set `spec.replicas: 3` in
+the same edit as any other field, such as `switchover.suspend: true`).
+</Directive>
 
 ## Record the current state
 
@@ -101,8 +117,11 @@ on the `alpha` channel.
 
 If the new operator release updates `DEFAULT_GATEWAY_IMAGE`, every
 `ZixyGateway` that omits `spec.image` performs a rolling update
-(`maxUnavailable: 0`, `maxSurge: 1`). Gateways with an explicit `spec.image`
-remain on their pinned image until you update that field.
+(`maxUnavailable: 0`, `maxSurge: 1` for single-backend / `orchestration: None`
+gateways with soft anti-affinity, or surge-free `maxUnavailable: 1`,
+`maxSurge: 0` whenever hard pod anti-affinity is active, such as default
+orchestrated multi-site gateways with `>= 3` replicas). Gateways with an
+explicit `spec.image` remain on their pinned image until you update that field.
 
 ## Upgrading across breaking alpha builds
 

@@ -124,7 +124,7 @@
 <path d="M818 778 H850" fill="none" stroke="#D97706" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
 <rect x="850" y="750" width="360" height="56" rx="10" fill="#F7FAFD" stroke="#CBD5E1" stroke-width="1.3"/>
 <text x="864" y="773" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#16243C" text-anchor="start">3. Rolling Update</text>
-<text x="864" y="793" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">maxUnavailable: 0, maxSurge: 1, preStop sleep 5s</text>
+<text x="864" y="793" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#55637A" text-anchor="start">RollingUpdate (0/1; 1/0 HA), preStop sleep 5s</text>
 <path d="M1210 778 H1242" fill="none" stroke="#D97706" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
 <rect x="1242" y="750" width="360" height="56" rx="10" fill="#F7FAFD" stroke="#CBD5E1" stroke-width="1.3"/>
 <text x="1256" y="773" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#16243C" text-anchor="start">4. Tmpfs Re-Render</text>

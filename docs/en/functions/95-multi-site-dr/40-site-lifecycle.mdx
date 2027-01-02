@@ -25,8 +25,11 @@ traffic leaves a removed owner before its configuration is dropped. Under
   (`0`–`15`) per site, and one replication mode (`ActiveActive` mesh or
   `HotStandby` peerof).
 - Plan for client reconnects during rollouts: `zixy` does not drain in-flight
-  requests on `SIGTERM`, so run at least 2 replicas (`spec.replicas: 2`) to keep
-  service available during rolling updates.
+  requests on `SIGTERM`, so run at least 2 replicas for single-backend or
+  `orchestration: None` gateways, and at least 3 replicas (`spec.replicas >= 3`,
+  enforced by custom resource definition (CRD) Common Expression Language (CEL)
+  with default hard hostname `PodAntiAffinity`) for orchestrated multi-site
+  gateways (`orchestration: Operator`).
 
 ## How `status.sites` separates edits from live traffic
 
@@ -73,7 +76,7 @@ metadata:
   name: lifecycle-gateway
   namespace: default
 spec:
-  replicas: 2
+  replicas: 3
   sites:
     - name: dc-a
       priority: 100
@@ -227,7 +230,7 @@ sites switches between `spec.backend` and `spec.sites` + `spec.switchover`.
      name: lifecycle-gateway
      namespace: default
    spec:
-     replicas: 2
+     replicas: 3
      sites:
        - name: dc-a
          priority: 100
@@ -314,10 +317,17 @@ To move from `Operator` to `None`, set `orchestration: None` and
 `HotStandby`. Once `owner == staticOwner` in `Serving`, orchestration turns off
 (`effectiveModeReason: orchestration_none`).
 
-To move from `None` to `Operator`, remove `staticOwner` and set
-`orchestration: Operator`. Orchestration activates only after every site passes
-new-gateway checks (Redis server 7.2, active-redis, `serviceID`, architecture).
-Traffic stays on the former `staticOwner`, and `generation` increments before
+To move from `None` to `Operator`, remove `staticOwner`, set
+`orchestration: Operator`, and ensure `spec.replicas` is at least `3` in the
+same edit. The CRD Common Expression Language (CEL) validation rule rejects
+orchestrated multi-site gateways with fewer than `3` replicas so strict
+majority quorum survives a single-node outage; if `spec.affinity` is omitted,
+the Deployment also switches to hard hostname anti-affinity
+(`RequiredDuringSchedulingIgnoredDuringExecution`) and surge-free rolling
+updates (`maxUnavailable: 1`, `maxSurge: 0`), requiring at least 3 schedulable
+worker nodes. Orchestration activates only after every site passes new-gateway
+checks (Redis server 7.2, active-redis, `serviceID`, architecture). Traffic
+stays on the former `staticOwner`, and `generation` increments before
 orchestrated decisions start.
 
 ## Priority and list-order changes
@@ -443,5 +453,6 @@ The transition is complete when:
 ## Next steps
 
 - [Multi-site concepts and architectures](./10-concepts-and-architectures.mdx)
+- [Switchover mechanics and decision logic](./15-switchover-mechanics.mdx)
 - [Run manual switchover operations](./20-manual-operations.mdx)
 - [Diagnose gateway and switchover issues](../../trouble_shooting/10-switchover-and-gateway-issues.mdx)

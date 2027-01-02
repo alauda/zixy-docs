@@ -191,17 +191,25 @@ or reverse the link first. See
 
 ### Failover safety and client behavior (ECO-2547 and ECO-2548)
 
-`--enable-auto-failover` defaults to `false` (ECO-2547). Because failover does
-not drain in-flight requests, a write sent just before failover can arrive late
-at the old owner. Once replication reconnects, that late write can overwrite a
-confirmed write on the new owner. Manual `Failover` carries the same risk.
+`--enable-auto-failover` defaults to `false` (ECO-2547). While `zixy` applies
+`SO_LINGER{1, 0}` abortive closes and Linux `TCP_USER_TIMEOUT` (`15s`) to
+eliminate local send-queue orphan retransmits during symmetric partitions,
+failover does not drain in-flight requests: write bytes already TCP-acknowledged
+into the old owner's kernel receive buffer (for example during an asymmetric
+return-path blackhole or backend stall) can still execute late and overwrite a
+confirmed write on the new owner once replication resumes. Manual `Failover`
+carries the same residual risk; see
+[Switchover mechanics and decision logic](./functions/95-multi-site-dr/15-switchover-mechanics.mdx).
 
 During a site outage and unplanned failover, active client connections can drop
-and in-flight requests can return an `outcome unknown` error. Separately,
-individual requests sent around or after failover can receive no reply (known
-defect ECO-2548). Applications must configure read and command timeouts,
-support automatic reconnection, and retry only idempotent commands after an
-`outcome unknown` error or a timeout.
+and in-flight requests can return an `outcome unknown` error. Under heavy load
+or high latency, requests queued in a shared backend send queue past
+`queue_timeout` (default `5s`, for example behind a slow command or
+transaction) return
+`ERR zixy backend send queue timed out (not executed; safe to retry)`, and
+occasional requests sent around failover can receive no reply. Applications
+must configure read and command timeouts, support automatic reconnection, and
+retry only idempotent commands after an `outcome unknown` error or a timeout.
 
 ### Inter-site latency and default timeouts
 
@@ -236,9 +244,13 @@ automatic failback requires three conditions:
 `auth.service_secret`), so every site in a multi-site `ZixyGateway` must share
 the same backend username and password value.
 
-`spec.sites` accepts 2 to 16 sites (`serviceID` `0..15`). Inside `zixy`, the
-convergence gate and replication reader support up to 16 slot-holding primaries
-per site.
+`spec.sites` accepts 2 to 16 sites (`serviceID` `0..15`), and orchestrated
+multi-site gateways (`orchestration: Operator`) require `spec.replicas >= 3`
+with default hard hostname `PodAntiAffinity` (`RequiredDuringSchedulingIgnoredDuringExecution`)
+to preserve strict majority quorum across single-node outages. Inside `zixy`,
+the convergence gate and replication reader support up to 32 slot-holding
+primaries per site (`max_primaries = 32`); sites exceeding 32 primaries fail
+closed with explicit capability reason `primaries_exceed_limit`.
 
 Deleting and recreating a multi-site `ZixyGateway` erases `status.switchover`;
 the recreated gateway starts traffic on the site with the highest `priority`.

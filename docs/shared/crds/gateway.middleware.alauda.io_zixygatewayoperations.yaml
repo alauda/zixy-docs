@@ -247,12 +247,22 @@ spec:
                     LateAckStatus records a Pod that missed the initial failover delivery and
                     acknowledged later (decision 43).
                   properties:
+                    accepted:
+                      description: |-
+                        Accepted is true once an operator AcceptOwner operation has acknowledged
+                        this late acknowledgement.
+                      type: boolean
                     bootID:
                       type: string
                     oldOwnerRequests:
                       format: int64
                       type: integer
                     pod:
+                      type: string
+                    recordedAt:
+                      description: RecordedAt is when the operator persisted this
+                        late acknowledgement.
+                      format: date-time
                       type: string
                     syncAge:
                       type: string

@@ -42,12 +42,12 @@
 <text x="476" y="268" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Drives Switchover / Failover / Failback</text>
 <rect x="180" y="316" width="480" height="96" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
 <g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="201" y="331" width="10" height="8" rx="2"/><rect x="195" y="345" width="10" height="8" rx="2"/><rect x="207" y="345" width="10" height="8" rx="2"/><path d="M206 339 V342 M200 345 V342 H212 V345" fill="none" stroke-linecap="round"/></g>
-<text x="226" y="347" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">ZixyGateway Pods (3 Replicas)</text>
+<text x="226" y="345" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">ZixyGateway Pods (3+ Replicas)</text>
 <rect x="547" y="328" width="101" height="23" rx="11.5" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
 <text x="597.5" y="343.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">Owner: dc-a</text>
-<text x="196" y="371" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single active owner: dc-a | GEN: 1 | SWITCH: Serving</text>
-<text x="196" y="390" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Holds one shared backend identity across all sites</text>
-<text x="196" y="409" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Live policy push via POST /switch sync (no rollout)</text>
+<text x="196" y="368" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single active owner: dc-a | GEN: 1 | SWITCH: Serving</text>
+<text x="196" y="386" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Holds one shared backend identity across all sites</text>
+<text x="196" y="404" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Live policy push via POST /switch sync (no rollout)</text>
 <path d="M242 278 V316" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
 <path d="M644 278 V296 H560 V316" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
 <rect x="559.0" y="284.0" width="98" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
@@ -119,12 +119,12 @@
 <text x="1336" y="268" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Refuses Auto even if flag is enabled</text>
 <rect x="1040" y="316" width="480" height="96" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#card-shadow)"/>
 <g stroke="#2563EB" stroke-width="1.6" fill="#FFFFFF"><rect x="1061" y="331" width="10" height="8" rx="2"/><rect x="1055" y="345" width="10" height="8" rx="2"/><rect x="1067" y="345" width="10" height="8" rx="2"/><path d="M1066 339 V342 M1060 345 V342 H1072 V345" fill="none" stroke-linecap="round"/></g>
-<text x="1086" y="347" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">ZixyGateway Pods (2+ Replicas)</text>
+<text x="1086" y="345" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#16243C" text-anchor="start">ZixyGateway Pods (3+ Replicas)</text>
 <rect x="1407" y="328" width="101" height="23" rx="11.5" fill="#EEF4FF" stroke="#2563EB" stroke-width="1.2"/>
 <text x="1457.5" y="343.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle">Owner: dc-a</text>
-<text x="1056" y="371" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single active owner: dc-a | GEN: 1 | AUTO: Manual</text>
-<text x="1056" y="390" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Switched exclusively by ZixyGatewayOperation</text>
-<text x="1056" y="409" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Waits at human gate if owner is removed</text>
+<text x="1056" y="368" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Single active owner: dc-a | GEN: 1 | AUTO: Manual</text>
+<text x="1056" y="386" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Switched exclusively by ZixyGatewayOperation</text>
+<text x="1056" y="404" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#55637A" text-anchor="start">Waits at human gate if owner is removed</text>
 <path d="M1102 278 V316" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
 <path d="M1504 278 V296 H1420 V316" fill="none" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
 <rect x="1409.0" y="284.0" width="118" height="24" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
